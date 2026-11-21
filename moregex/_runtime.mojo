@@ -17,7 +17,7 @@ def _match_node_runtime(
 ) -> Optional[_MatchResult]:
     ref node = nodes[node_index]
     match node:
-        case .Empty:
+        case .Empty(_):
             return _MatchResult(0)
         case .Literal(ref literal):
             ref value = literal.value

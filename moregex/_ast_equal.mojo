@@ -42,7 +42,7 @@ def _same_ast_node(
     ref lhs = lhs_nodes[lhs_index]
     ref rhs = rhs_nodes[rhs_index]
     match lhs:
-        case .Empty:
+        case .Empty(_):
             return rhs.isa[EmptyNode]()
         case .Literal(ref lhs_literal):
             return rhs.isa[LiteralNode]() and (

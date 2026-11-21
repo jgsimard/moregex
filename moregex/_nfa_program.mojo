@@ -148,7 +148,7 @@ def _compile_node(
 ) -> Int:
     ref node = nodes[node_index]
     match node:
-        case .Empty:
+        case .Empty(_):
             return continuation
         case .Literal(ref literal):
             var start = continuation

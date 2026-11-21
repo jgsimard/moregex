@@ -84,7 +84,7 @@ struct CaptureNode(TrivialRegisterPassable):
     var index: Int
 
 
-__enum RegexNode(ImplicitlyCopyable):
+__union RegexNode(ImplicitlyCopyable):
     """A regex AST node with named cases for exhaustive pattern matching."""
 
     case Empty(EmptyNode)

@@ -1914,7 +1914,7 @@ def _fixed_node_contains_alternation[
             _
         ) | .ZeroWidth(_):
             return False
-        case .Or:
+        case .Or(_):
             return True
         case .Repeat(repeat):
             return _fixed_node_contains_alternation[nodes, repeat.child]()

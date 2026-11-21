@@ -434,9 +434,8 @@ def _find_delimited_capture_record[
         comptime if group < regex.capture_count:
             comptime delimiter = regex.nodes[root.items[2 * group]][LiteralNode]
             comptime delimiter_byte = Int(delimiter.value.as_bytes()[0])
-            while (
-                position < length
-                and Int(text.as_bytes()[position]) != delimiter_byte
+            while position < length and (
+                Int(text.as_bytes()[position]) != delimiter_byte
             ):
                 if not _byte_capture_atom_accepts[regex.nodes, atom_index](
                     Int(text.as_bytes()[position])

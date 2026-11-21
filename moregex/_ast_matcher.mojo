@@ -137,7 +137,7 @@ def _match_node[
 ](text: StringSpan, start: Int) -> Optional[_MatchResult]:
     comptime node = nodes[node_index]
     comptime match node:
-        case .Empty:
+        case .Empty(_):
             return _MatchResult(0)
         case .Literal(literal):
             return _match_literal[literal.value](text, start)

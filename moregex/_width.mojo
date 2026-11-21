@@ -59,9 +59,9 @@ def _semantic_fixed_width(
     """
     ref node = nodes[node_index]
     match node:
-        case .Empty:
+        case .Empty(_):
             return 0
-        case .ZeroWidth:
+        case .ZeroWidth(_):
             return 0 if assertions_are_zero_width else -1
         case .Literal(ref literal):
             return literal.value.byte_length()
@@ -70,7 +70,7 @@ def _semantic_fixed_width(
             return -1 if (
                 kind == CHAR_UNICODE_DOT or kind == CHAR_UNICODE_DOTALL
             ) else 1
-        case .BracketClass:
+        case .BracketClass(_):
             return 1
         case .Capture(ref capture):
             return _semantic_fixed_width(
@@ -127,7 +127,7 @@ def _semantic_maximum_width(nodes: List[RegexNode], node_index: Int) -> Int:
             return 4 if (
                 kind == CHAR_UNICODE_DOT or kind == CHAR_UNICODE_DOTALL
             ) else 1
-        case .BracketClass:
+        case .BracketClass(_):
             return 1
         case .Capture(ref capture):
             return _semantic_maximum_width(nodes, capture.child)

@@ -12,7 +12,7 @@ from moregex._width import (
 )
 
 
-def test_native_enum_payload_access() raises:
+def test_native_union_payload_access() raises:
     comptime literal = RegexNode.Literal(LiteralNode("ab"))
     comptime assert literal.isa[LiteralNode]()
     comptime assert literal[LiteralNode].value == "ab"
