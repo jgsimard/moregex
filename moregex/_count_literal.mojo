@@ -27,9 +27,7 @@ def _search_static_literal[pattern: StaticString](text: StringSpan) -> Bool:
         var values = pointer.unsafe_load[width=CLASS_SIMD_WIDTH, alignment=1](
             offset
         )
-        var pending = pack_bits(
-            values.eq(SIMD[.uint8, CLASS_SIMD_WIDTH](first))
-        )
+        var pending = pack_bits(values.eq(first))
         var checked = 0
         while pending != 0 and checked < 8:
             var lane = Int(count_trailing_zeros(pending))
@@ -113,7 +111,7 @@ def _count_short_literal_simd_candidates[
     var offset = 0
     while offset + width <= candidate_count:
         var values = pointer.unsafe_load[width=width, alignment=1](offset)
-        var pending = pack_bits(values.eq(SIMD[.uint8, width](first)))
+        var pending = pack_bits(values.eq(first))
         while pending != 0:
             var lane = Int(count_trailing_zeros(pending))
             pending &= pending - 1
@@ -167,12 +165,8 @@ def _count_unique_anchor_literal[
             var second_values = pointer.unsafe_load[width=width, alignment=1](
                 offset + width + anchor_offset
             )
-            var first_pending = pack_bits(
-                first_values.eq(SIMD[.uint8, width](anchor))
-            )
-            var second_pending = pack_bits(
-                second_values.eq(SIMD[.uint8, width](anchor))
-            )
+            var first_pending = pack_bits(first_values.eq(anchor))
+            var second_pending = pack_bits(second_values.eq(anchor))
             while first_pending != 0:
                 var lane = Int(count_trailing_zeros(first_pending))
                 first_pending &= first_pending - 1
@@ -192,7 +186,7 @@ def _count_unique_anchor_literal[
             var values = pointer.unsafe_load[width=width, alignment=1](
                 offset + anchor_offset
             )
-            var pending = pack_bits(values.eq(SIMD[.uint8, width](anchor)))
+            var pending = pack_bits(values.eq(anchor))
             while pending != 0:
                 var lane = Int(count_trailing_zeros(pending))
                 pending &= pending - 1
@@ -235,7 +229,7 @@ def _count_reverse_unbordered_literal[
             var values = pointer.unsafe_load[width=width, alignment=1](
                 remaining
             )
-            var pending = pack_bits(values.eq(SIMD[.uint8, width](first)))
+            var pending = pack_bits(values.eq(first))
             while pending != 0:
                 var lane = Int(count_trailing_zeros(pending))
                 pending &= pending - 1
@@ -276,8 +270,7 @@ def _count_edge_prefiltered_literal[
                 offset + literal_length - 1
             )
             var pending = pack_bits(
-                first_values.eq(SIMD[.uint8, width](first))
-                & last_values.eq(SIMD[.uint8, width](last))
+                first_values.eq(first) & last_values.eq(last)
             )
             while pending != 0:
                 var lane = Int(count_trailing_zeros(pending))

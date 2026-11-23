@@ -821,10 +821,8 @@ def _count_utf8_class_literal_infix_alternation[
                 width=CLASS_SIMD_WIDTH, alignment=1
             ](offset + last)
             candidates |= first_values.eq(
-                SIMD[.uint8, CLASS_SIMD_WIDTH](literal.value.as_bytes()[0])
-            ) & last_values.eq(
-                SIMD[.uint8, CLASS_SIMD_WIDTH](literal.value.as_bytes()[last])
-            )
+                literal.value.as_bytes()[0]
+            ) & last_values.eq(literal.value.as_bytes()[last])
         var pending = pack_bits(candidates)
         while pending != 0:
             var lane = Int(count_trailing_zeros(pending))

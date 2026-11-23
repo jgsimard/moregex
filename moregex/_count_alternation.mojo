@@ -200,7 +200,7 @@ def _class_literal_alternation_mask[
         comptime literal = regex.nodes[option.items[1]][LiteralNode]
         var branch = SIMD[.bool, width](fill=True)
         comptime first = literal.value.as_bytes()[0]
-        branch &= first_values.eq(SIMD[.uint8, width](first))
+        branch &= first_values.eq(first)
         comptime if literal.value.byte_length() > 1:
             var last_values = text.unsafe_ptr().unsafe_load[
                 width=width, alignment=1
@@ -208,7 +208,7 @@ def _class_literal_alternation_mask[
             comptime last = literal.value.as_bytes()[
                 literal.value.byte_length() - 1
             ]
-            branch &= last_values.eq(SIMD[.uint8, width](last))
+            branch &= last_values.eq(last)
         comptime pattern_offset = 1 + literal.value.byte_length()
         comptime suffix_node = regex.nodes[suffix]
         comptime if (
@@ -218,7 +218,7 @@ def _class_literal_alternation_mask[
             var suffix_values = text.unsafe_ptr().unsafe_load[
                 width=width, alignment=1
             ](block_start + pattern_offset)
-            branch &= suffix_values.le(SIMD[.uint8, width](UInt8(ord(" "))))
+            branch &= suffix_values.le(UInt8(ord(" ")))
         else:
             branch &= _fixed_node_mask[
                 regex.nodes, suffix, width, pattern_offset

@@ -97,13 +97,13 @@ def _bracket_infix_block_matches[
     var values: SIMD[.uint8, width]
     comptime if partial:
         var lanes = iota[DType.uint8, width]()
-        active = lanes.lt(SIMD[.uint8, width](UInt8(count)))
+        active = lanes.lt(UInt8(count))
         values = masked_load[width, alignment=1](
             pointer.unsafe_offset(offset), active, SIMD[.uint8, width](0)
         )
     else:
         values = pointer.unsafe_load[width=width, alignment=1](offset)
-    var candidates = values.eq(SIMD[.uint8, width](literal_byte)) & active
+    var candidates = values.eq(literal_byte) & active
     if not any(candidates):
         return False
     var left_values: SIMD[.uint8, width]
@@ -333,7 +333,7 @@ def _prefixed_infix_block_matches[
             offset + position
         )
         comptime expected = literal.value.as_bytes()[position]
-        candidates &= values.eq(SIMD[.uint8, width](expected))
+        candidates &= values.eq(expected)
     var right_values = pointer.unsafe_load[width=width, alignment=1](
         offset + literal_length
     )
@@ -922,7 +922,7 @@ def _numeric_date_block_matches[
     var separators = pointer.unsafe_load[width=width, alignment=1](offset)
     var following = pointer.unsafe_load[width=width, alignment=1](offset + 1)
     var candidates = _class_mask[CHAR_ASCII_DIGIT, width](previous)
-    candidates &= separators.eq(SIMD[.uint8, width](UInt8(separator_byte)))
+    candidates &= separators.eq(UInt8(separator_byte))
     candidates &= _class_mask[CHAR_ASCII_DIGIT, width](following)
     var pending = pack_bits(candidates)
     while pending != 0:

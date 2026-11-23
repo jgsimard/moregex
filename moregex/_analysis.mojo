@@ -190,9 +190,7 @@ def _bracket_mask[
         # ASCII letter case folding is one bit operation plus one comparison;
         # treating the two cases as independent ranges costs four comparisons.
         comptime folded = UInt8(node.lows[0] | 0x20)
-        return (values | SIMD[.uint8, width](0x20)).eq(
-            SIMD[.uint8, width](folded)
-        )
+        return (values | 0x20).eq(folded)
     var accepted = SIMD[.bool, width](fill=False)
     comptime for i in range(node.count):
         accepted |= _byte_range_mask[node.lows[i], node.highs[i], width](values)
@@ -382,7 +380,7 @@ def _node_start_mask[
         case .Literal(literal):
             comptime if literal.value.byte_length() == 0:
                 return SIMD[.bool, width](fill=False)
-            return values.eq(SIMD[.uint8, width](literal.value.as_bytes()[0]))
+            return values.eq(literal.value.as_bytes()[0])
         case .CharClass(char_class):
             return _class_mask[char_class.kind, width](values)
         case .BracketClass(bracket):
@@ -1247,7 +1245,7 @@ def _count_unicode_dot[
 
     def count_block[width: Int](offset: Int, evl: Int) {mut}:
         var lanes = iota[DType.uint8, width]()
-        var active = lanes.lt(SIMD[.uint8, width](UInt8(evl)))
+        var active = lanes.lt(UInt8(evl))
         var values: SIMD[.uint8, width]
         if evl == width:
             values = pointer.unsafe_load[width=width, alignment=1](offset)
@@ -1259,21 +1257,17 @@ def _count_unicode_dot[
             )
         comptime if sum_spans:
             comptime if exclude_newline:
-                var newlines = (
-                    values.eq(SIMD[.uint8, width](UInt8(ord("\n")))) & active
-                )
+                var newlines = values.eq(UInt8(ord("\n"))) & active
                 total += evl - newlines.reduce_bit_count()
             else:
                 total += evl
         else:
-            var continuation = (values & SIMD[.uint8, width](0xC0)).eq(
-                SIMD[.uint8, width](0x80)
-            )
+            var continuation = (values & 0xC0).eq(0x80)
             var leading = (
                 continuation ^ SIMD[.bool, width](fill=True)
             ) & active
             comptime if exclude_newline:
-                leading &= values.ne(SIMD[.uint8, width](UInt8(ord("\n"))))
+                leading &= values.ne(UInt8(ord("\n")))
             total += leading.reduce_bit_count()
 
     vectorize[CLASS_SIMD_WIDTH, unroll_factor=2](length, count_block)
@@ -1748,7 +1742,7 @@ def _fixed_node_mask[
                     width=width, alignment=1
                 ](block_start + pattern_offset + i)
                 comptime expected = literal.value.as_bytes()[i]
-                matched &= values.eq(SIMD[.uint8, width](expected))
+                matched &= values.eq(expected)
             return matched
         case .CharClass(char_class):
             var values = text.unsafe_ptr().unsafe_load[
@@ -1811,9 +1805,7 @@ def _fixed_offset_mask[
             var values = text.unsafe_ptr().unsafe_load[
                 width=width, alignment=1
             ](block_start + target)
-            return values.eq(
-                SIMD[.uint8, width](literal.value.as_bytes()[target])
-            )
+            return values.eq(literal.value.as_bytes()[target])
         case .CharClass(char_class):
             var values = text.unsafe_ptr().unsafe_load[
                 width=width, alignment=1

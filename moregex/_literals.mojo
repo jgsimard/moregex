@@ -279,7 +279,7 @@ def _avx512_nibble_lookup[
 ](table: SIMD[.uint8, width], values: SIMD[.uint8, width]) -> SIMD[
     .uint8, width
 ]:
-    var indices = values & SIMD[.uint8, width](0xF)
+    var indices = values & 0xF
     return llvm_intrinsic[
         "llvm.x86.avx512.pshuf.b.512",
         SIMD[.uint8, width],
@@ -303,9 +303,7 @@ def _literal_alternation_teddy_mask[
     pattern_bits &= _alternation_teddy_position_bits[
         nodes, alternation, 7, False, width
     ](eighth_values)
-    return first_values.eq(SIMD[.uint8, width](common_first)) & pattern_bits.ne(
-        SIMD[.uint8, width](0)
-    )
+    return first_values.eq(common_first) & pattern_bits.ne(0)
 
 
 @inline(.always)
@@ -318,7 +316,7 @@ def _alternation_teddy_position_bits[
 ](values: SIMD[.uint8, width]) -> SIMD[.uint8, width]:
     var indexed = values
     comptime if casefold:
-        indexed |= SIMD[.uint8, width](0x20)
+        indexed |= 0x20
     var low = _avx512_nibble_lookup[width](
         _alternation_nibble_table[
             nodes, alternation, position, casefold, False, width
@@ -329,7 +327,7 @@ def _alternation_teddy_position_bits[
         _alternation_nibble_table[
             nodes, alternation, position, casefold, True, width
         ](),
-        indexed >> SIMD[.uint8, width](4),
+        indexed >> 4,
     )
     return low & high
 
@@ -607,7 +605,7 @@ def _search_literal_alternation[
             nodes, alternation, CLASS_SIMD_WIDTH
         ](length, offset):
             var first_value = values[0]
-            if all(values.eq(SIMD[.uint8, CLASS_SIMD_WIDTH](first_value))):
+            if all(values.eq(first_value)):
                 if _literal_alternation_uniform_block_matches[
                     nodes, alternation, CLASS_SIMD_WIDTH
                 ](text, offset, first_value):
@@ -639,7 +637,7 @@ def _search_literal_alternation[
         comptime for i in range(alternation.count):
             comptime literal = nodes[alternation.options[i]][LiteralNode]
             comptime first = literal.value.as_bytes()[0]
-            candidates |= values.eq(SIMD[.uint8, CLASS_SIMD_WIDTH](first))
+            candidates |= values.eq(first)
         if any(candidates):
             if _literal_alternation_block_fits[
                 nodes, alternation, CLASS_SIMD_WIDTH

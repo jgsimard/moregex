@@ -194,9 +194,7 @@ def _match_class[
 def _byte_range_mask[
     low: Int, high: Int, width: Int
 ](values: SIMD[.uint8, width]) -> SIMD[.bool, width]:
-    return values.ge(SIMD[.uint8, width](UInt8(low))) & values.le(
-        SIMD[.uint8, width](UInt8(high))
-    )
+    return values.ge(UInt8(low)) & values.le(UInt8(high))
 
 
 @inline(.always)
@@ -204,22 +202,20 @@ def _class_mask[
     kind: Int, width: Int
 ](values: SIMD[.uint8, width]) -> SIMD[.bool, width]:
     comptime if kind == CHAR_BYTE_DOT:
-        return values.eq(SIMD[.uint8, width](UInt8(ord("\n")))) ^ SIMD[
-            .bool, width
-        ](fill=True)
+        return values.eq(UInt8(ord("\n"))) ^ SIMD[.bool, width](fill=True)
     elif kind == CHAR_ASCII_WORD:
-        var folded = values | SIMD[.uint8, width](0x20)
+        var folded = values | 0x20
         var letter = _byte_range_mask[ord("a"), ord("z"), width](folded)
         var digit = _byte_range_mask[ord("0"), ord("9"), width](values)
-        return letter | digit | values.eq(SIMD[.uint8, width](UInt8(ord("_"))))
+        return letter | digit | values.eq(UInt8(ord("_")))
     elif kind == CHAR_ASCII_DIGIT:
         return _byte_range_mask[ord("0"), ord("9"), width](values)
     elif kind == CHAR_ASCII_WHITESPACE:
         return (
-            values.eq(SIMD[.uint8, width](UInt8(32)))
-            | values.eq(SIMD[.uint8, width](UInt8(9)))
-            | values.eq(SIMD[.uint8, width](UInt8(10)))
-            | values.eq(SIMD[.uint8, width](UInt8(13)))
+            values.eq(UInt8(32))
+            | values.eq(UInt8(9))
+            | values.eq(UInt8(10))
+            | values.eq(UInt8(13))
         )
     elif kind == CHAR_ASCII_NON_WORD:
         return _class_mask[CHAR_ASCII_WORD, width](values) ^ SIMD[.bool, width](

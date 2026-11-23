@@ -23,9 +23,7 @@ from moregex._common import CLASS_SIMD_WIDTH, _accepts_class, _class_mask
 def check_class[kind: Int]() raises:
     comptime width = 16
     for base in range(0, 256, width):
-        var values = iota[DType.uint8, width]() + SIMD[.uint8, width](
-            UInt8(base)
-        )
+        var values = iota[DType.uint8, width]() + UInt8(base)
         var vector_result = _class_mask[kind, width](values)
         for lane in range(width):
             var value = base + lane

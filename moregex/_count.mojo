@@ -148,7 +148,7 @@ def _count_greedy_dot_complement_alternation[
                     var lane = Int(count_trailing_zeros(pending))
                     pending &= pending - 1
                     last_terminal = offset + lane
-            var newlines = values.eq(SIMD[.uint8, width](UInt8(ord("\n"))))
+            var newlines = values.eq(UInt8(ord("\n")))
             newline_count += newlines.reduce_bit_count()
             if any(newlines):
                 var pending = pack_bits(newlines)
@@ -238,8 +238,8 @@ def _count_repeated_lazy_dot_delimiter_suffix[
             width=CLASS_SIMD_WIDTH, alignment=1
         ](offset)
         var candidates = previous_values.eq(
-            SIMD[.uint8, CLASS_SIMD_WIDTH](UInt8(delimiter_byte))
-        ) & suffix_values.eq(SIMD[.uint8, CLASS_SIMD_WIDTH](UInt8(suffix_byte)))
+            UInt8(delimiter_byte)
+        ) & suffix_values.eq(UInt8(suffix_byte))
         var pending = pack_bits(candidates)
         while pending != 0:
             var lane = Int(count_trailing_zeros(pending))
