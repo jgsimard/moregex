@@ -19,7 +19,7 @@ from ._byte_scan import _one_byte_run_end
 def _match_sequence_from[
     nodes: List[RegexNode], sequence: SequenceNode, item: Int
 ](text: StringSpan, start: Int) -> Optional[_MatchResult]:
-    comptime __guard item != sequence.count else:
+    comptime guard item != sequence.count else:
         return _MatchResult(0)
     comptime child_index = sequence.items[item]
     comptime child = nodes[child_index]

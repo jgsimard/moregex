@@ -58,16 +58,16 @@ def _anchored_lazy_literal_plan[
 ]() -> Optional[_AnchoredLazyLiteralPlan]:
     """Recognize `^class*LITERAL.*?LITERAL...` on bounded line spans."""
     comptime node = nodes[node_index]
-    comptime __guard node.isa[SequenceNode]() else:
+    comptime guard node.isa[SequenceNode]() else:
         return None
     comptime sequence = node[SequenceNode]
-    comptime __guard sequence.count >= 5 else:
+    comptime guard sequence.count >= 5 else:
         return None
     comptime prefix_node = nodes[sequence.items[1]]
     comptime prefix_literal_node = nodes[sequence.items[2]]
     comptime lazy_node = nodes[sequence.items[3]]
     comptime search_literal_node = nodes[sequence.items[4]]
-    comptime __guard (
+    comptime guard (
         _is_start_assertion_node[nodes, sequence.items[0]]()
         and prefix_node.isa[RepeatNode]()
         and prefix_literal_node.isa[LiteralNode]()
@@ -112,15 +112,15 @@ def _line_prefix_run_literal_plan[
 ]() -> Optional[_LinePrefixRunLiteralPlan]:
     """Recognize `^class*LITERAL.*` for line-oriented execution."""
     comptime node = nodes[node_index]
-    comptime __guard node.isa[SequenceNode]() else:
+    comptime guard node.isa[SequenceNode]() else:
         return None
     comptime sequence = node[SequenceNode]
-    comptime __guard sequence.count == 4 else:
+    comptime guard sequence.count == 4 else:
         return None
     comptime prefix_node = nodes[sequence.items[1]]
     comptime literal_node = nodes[sequence.items[2]]
     comptime tail_node = nodes[sequence.items[3]]
-    comptime __guard (
+    comptime guard (
         _is_start_assertion_node[nodes, sequence.items[0]]()
         and prefix_node.isa[RepeatNode]()
         and literal_node.isa[LiteralNode]()
@@ -156,7 +156,7 @@ def _all_literal_options[
     """Return at compile time whether every alternative is one literal."""
     comptime for i in range(alternation.count):
         comptime option = nodes[alternation.options[i]]
-        comptime __guard option.isa[LiteralNode]() else:
+        comptime guard option.isa[LiteralNode]() else:
             return False
         comptime if option[LiteralNode].value.byte_length() < minimum:
             return False
@@ -202,7 +202,7 @@ def _bracket_mask[
 def _sequence_required_literal_index[
     nodes: List[RegexNode], sequence: SequenceNode, item: Int
 ]() -> Int:
-    comptime __guard item != sequence.count else:
+    comptime guard item != sequence.count else:
         return -1
     comptime child = _required_literal_index[nodes, sequence.items[item]]()
     comptime suffix = _sequence_required_literal_index[
@@ -268,7 +268,7 @@ def _one_byte_node_coverage[nodes: List[RegexNode], node_index: Int]() -> Int:
 def _sequence_required_one_byte_node[
     nodes: List[RegexNode], sequence: SequenceNode, item: Int, best: Int
 ]() -> Int:
-    comptime __guard item != sequence.count else:
+    comptime guard item != sequence.count else:
         return best
     comptime child = _required_one_byte_node_index[
         nodes, sequence.items[item]
@@ -311,7 +311,7 @@ def _required_one_byte_node_index[
 def _sequence_start_accepts[
     nodes: List[RegexNode], sequence: SequenceNode, item: Int
 ](value: Int) -> Bool:
-    comptime __guard item != sequence.count else:
+    comptime guard item != sequence.count else:
         return False
     comptime child = sequence.items[item]
     if _node_start_accepts[nodes, child](value):
@@ -357,7 +357,7 @@ def _node_start_accepts[
 def _sequence_start_mask[
     nodes: List[RegexNode], sequence: SequenceNode, item: Int, width: Int
 ](values: SIMD[.uint8, width]) -> SIMD[.bool, width]:
-    comptime __guard item != sequence.count else:
+    comptime guard item != sequence.count else:
         return SIMD[.bool, width](fill=False)
     comptime child = sequence.items[item]
     var accepted = _node_start_mask[nodes, child, width](values)
@@ -461,7 +461,7 @@ def _start_filter_is_selective[
 def _sequence_has_generic_backtracking_risk[
     nodes: List[RegexNode], sequence: SequenceNode, item: Int
 ]() -> Bool:
-    comptime __guard item != sequence.count else:
+    comptime guard item != sequence.count else:
         return False
     comptime child_index = sequence.items[item]
     comptime child = nodes[child_index]
@@ -539,7 +539,7 @@ def _all_casefold_prefixed_sequence_options[
 ]() -> Bool:
     comptime for i in range(alternation.count):
         comptime node = nodes[alternation.options[i]]
-        comptime __guard node.isa[SequenceNode]() else:
+        comptime guard node.isa[SequenceNode]() else:
             return False
         comptime sequence = node[SequenceNode]
         comptime if sequence.count < 3:
@@ -558,14 +558,14 @@ def _sequence_prefix_literal_index[
 ]() -> Int:
     """Return a non-empty literal prefix node, or -1 when none exists."""
     comptime node = nodes[node_index]
-    comptime __guard node.isa[SequenceNode]() else:
+    comptime guard node.isa[SequenceNode]() else:
         return -1
     comptime sequence = node[SequenceNode]
-    comptime __guard sequence.count > 0 else:
+    comptime guard sequence.count > 0 else:
         return -1
     comptime prefix_index = sequence.items[0]
     comptime prefix = nodes[prefix_index]
-    comptime __guard prefix.isa[LiteralNode]() else:
+    comptime guard prefix.isa[LiteralNode]() else:
         return -1
     comptime if prefix[LiteralNode].value.byte_length() > 0:
         return prefix_index
@@ -579,7 +579,7 @@ def _all_prefixed_sequence_options[
         comptime prefix_index = _sequence_prefix_literal_index[
             nodes, alternation.options[i]
         ]()
-        comptime __guard prefix_index >= 0 else:
+        comptime guard prefix_index >= 0 else:
             return False
         comptime prefix = nodes[prefix_index][LiteralNode]
         comptime if prefix.value.byte_length() < minimum:
@@ -592,7 +592,7 @@ def _is_bounded_line_gap_option[
 ]() -> Bool:
     """Recognize `literal(?:\\s*.+\\s*){0,n}literal`."""
     comptime node = nodes[node_index]
-    comptime __guard node.isa[SequenceNode]() else:
+    comptime guard node.isa[SequenceNode]() else:
         return False
     comptime sequence = node[SequenceNode]
     comptime if sequence.count != 3:
@@ -607,13 +607,13 @@ def _is_bounded_line_gap_option[
         or suffix[LiteralNode].value.byte_length() == 0
     ):
         return False
-    comptime __guard gap_node.isa[RepeatNode]() else:
+    comptime guard gap_node.isa[RepeatNode]() else:
         return False
     comptime gap = gap_node[RepeatNode]
     comptime if (gap.minimum != 0 or gap.maximum <= 0 or not gap.greedy):
         return False
     comptime child = nodes[gap.child]
-    comptime __guard child.isa[SequenceNode]() else:
+    comptime guard child.isa[SequenceNode]() else:
         return False
     comptime middle = child[SequenceNode]
     comptime if middle.count != 3:
@@ -659,7 +659,7 @@ def _is_bounded_line_gap_literal_alternation[
     nodes: List[RegexNode], node_index: Int
 ]() -> Bool:
     comptime node = nodes[node_index]
-    comptime __guard node.isa[OrNode]() else:
+    comptime guard node.isa[OrNode]() else:
         return False
     comptime alternation = node[OrNode]
     comptime if alternation.count == 0:
@@ -677,24 +677,24 @@ def _multiline_literal_edge_index[
 ]() -> Int:
     """Return the shared literal in `(?m)^literal|literal$`, or -1."""
     comptime node = nodes[node_index]
-    comptime __guard node.isa[OrNode]() else:
+    comptime guard node.isa[OrNode]() else:
         return -1
     comptime alternation = node[OrNode]
-    comptime __guard alternation.count == 2 else:
+    comptime guard alternation.count == 2 else:
         return -1
     comptime first_node = nodes[alternation.options[0]]
     comptime second_node = nodes[alternation.options[1]]
-    comptime __guard (
+    comptime guard (
         first_node.isa[SequenceNode]() and second_node.isa[SequenceNode]()
     ) else:
         return -1
     comptime first = first_node[SequenceNode]
     comptime second = second_node[SequenceNode]
-    comptime __guard second.count == 2 else:
+    comptime guard second.count == 2 else:
         return -1
     comptime second_literal = nodes[second.items[0]]
     comptime second_anchor = nodes[second.items[1]]
-    comptime __guard (
+    comptime guard (
         second_literal.isa[LiteralNode]() and second_anchor.isa[ZeroWidthNode]()
     ) else:
         return -1
@@ -714,12 +714,12 @@ def _multiline_literal_edge_index[
                 and first_literal[LiteralNode].value.byte_length() > 0
             ):
                 return first.items[1]
-    comptime __guard first.count == 3 else:
+    comptime guard first.count == 3 else:
         return -1
     comptime empty = nodes[first.items[0]]
     comptime first_anchor = nodes[first.items[1]]
     comptime first_literal = nodes[first.items[2]]
-    comptime __guard (
+    comptime guard (
         empty.isa[EmptyNode]()
         and first_anchor.isa[ZeroWidthNode]()
         and first_literal.isa[LiteralNode]()
@@ -746,14 +746,14 @@ def _is_bounded_prefix_literal_alternation[
 ]() -> Bool:
     """Recognize `one-byte-class{m,n} (literal|...)`."""
     comptime node = nodes[node_index]
-    comptime __guard node.isa[SequenceNode]() else:
+    comptime guard node.isa[SequenceNode]() else:
         return False
     comptime sequence = node[SequenceNode]
-    comptime __guard sequence.count == 2 else:
+    comptime guard sequence.count == 2 else:
         return False
     comptime prefix = nodes[sequence.items[0]]
     comptime suffix = nodes[sequence.items[1]]
-    comptime __guard prefix.isa[RepeatNode]() and suffix.isa[OrNode]() else:
+    comptime guard prefix.isa[RepeatNode]() and suffix.isa[OrNode]() else:
         return False
     comptime repeat = prefix[RepeatNode]
     return (
@@ -768,21 +768,21 @@ def _is_class_literal_alternation_with_suffix[
 ]() -> Bool:
     """Recognize `([class]literal|...) [class]`."""
     comptime node = nodes[node_index]
-    comptime __guard node.isa[SequenceNode]() else:
+    comptime guard node.isa[SequenceNode]() else:
         return False
     comptime sequence = node[SequenceNode]
-    comptime __guard sequence.count == 2 else:
+    comptime guard sequence.count == 2 else:
         return False
     comptime prefix = nodes[sequence.items[0]]
-    comptime __guard prefix.isa[OrNode]() else:
+    comptime guard prefix.isa[OrNode]() else:
         return False
     comptime alternation = prefix[OrNode]
     comptime for i in range(alternation.count):
         comptime option = nodes[alternation.options[i]]
-        comptime __guard option.isa[SequenceNode]() else:
+        comptime guard option.isa[SequenceNode]() else:
             return False
         comptime option_sequence = option[SequenceNode]
-        comptime __guard option_sequence.count == 2 else:
+        comptime guard option_sequence.count == 2 else:
             return False
         comptime literal = nodes[option_sequence.items[1]]
         comptime if (
@@ -811,7 +811,7 @@ def _nodes_are_disjoint[
     nodes: List[RegexNode], left_index: Int, right_index: Int
 ]() -> Bool:
     comptime for value in range(256):
-        comptime __guard _one_byte_atom_accepts[nodes, left_index](value) else:
+        comptime guard _one_byte_atom_accepts[nodes, left_index](value) else:
             continue
         comptime if _one_byte_atom_accepts[nodes, right_index](value):
             return False
@@ -823,15 +823,15 @@ def _is_symmetric_bounded_delimited_sequence[
 ]() -> Bool:
     """Recognize `D [^D]{m,n} C D` where `C` and `D` are disjoint."""
     comptime node = nodes[node_index]
-    comptime __guard node.isa[SequenceNode]() else:
+    comptime guard node.isa[SequenceNode]() else:
         return False
     comptime sequence = node[SequenceNode]
-    comptime __guard sequence.count == 4 else:
+    comptime guard sequence.count == 4 else:
         return False
     comptime prefix_node = nodes[sequence.items[0]]
     comptime repeat_node = nodes[sequence.items[1]]
     comptime suffix_node = nodes[sequence.items[3]]
-    comptime __guard (
+    comptime guard (
         prefix_node.isa[BracketClassNode]()
         and repeat_node.isa[RepeatNode]()
         and suffix_node.isa[BracketClassNode]()
@@ -841,7 +841,7 @@ def _is_symmetric_bounded_delimited_sequence[
     comptime repeat = repeat_node[RepeatNode]
     comptime repeat_child_node = nodes[repeat.child]
     comptime suffix = suffix_node[BracketClassNode]
-    comptime __guard repeat_child_node.isa[BracketClassNode]() else:
+    comptime guard repeat_child_node.isa[BracketClassNode]() else:
         return False
     comptime repeat_child = repeat_child_node[BracketClassNode]
     return (
@@ -880,11 +880,11 @@ def _is_bounded_capitalized_word_sequence[
 ]() -> Bool:
     """Recognize `(?:[A-Z][a-z]+\\s*){m,n}`."""
     comptime node = nodes[node_index]
-    comptime __guard node.isa[RepeatNode]() else:
+    comptime guard node.isa[RepeatNode]() else:
         return False
     comptime outer = node[RepeatNode]
     comptime child_node = nodes[outer.child]
-    comptime __guard (
+    comptime guard (
         outer.minimum > 0
         and outer.maximum >= outer.minimum
         and outer.greedy
@@ -892,12 +892,12 @@ def _is_bounded_capitalized_word_sequence[
     ) else:
         return False
     comptime child = child_node[SequenceNode]
-    comptime __guard child.count == 3 else:
+    comptime guard child.count == 3 else:
         return False
     comptime uppercase_node = nodes[child.items[0]]
     comptime lowercase_repeat_node = nodes[child.items[1]]
     comptime whitespace_repeat_node = nodes[child.items[2]]
-    comptime __guard (
+    comptime guard (
         uppercase_node.isa[BracketClassNode]()
         and lowercase_repeat_node.isa[RepeatNode]()
         and whitespace_repeat_node.isa[RepeatNode]()
@@ -933,17 +933,17 @@ def _is_nested_run_then_disjoint_class[
 ]() -> Bool:
     """Recognize `(byte_atom+)*class` with disjoint byte predicates."""
     comptime node = nodes[node_index]
-    comptime __guard node.isa[SequenceNode]() else:
+    comptime guard node.isa[SequenceNode]() else:
         return False
     comptime sequence = node[SequenceNode]
-    comptime __guard sequence.count == 2 else:
+    comptime guard sequence.count == 2 else:
         return False
     comptime outer_node = nodes[sequence.items[0]]
-    comptime __guard outer_node.isa[RepeatNode]() else:
+    comptime guard outer_node.isa[RepeatNode]() else:
         return False
     comptime outer = outer_node[RepeatNode]
     comptime inner_node = nodes[outer.child]
-    comptime __guard inner_node.isa[RepeatNode]() else:
+    comptime guard inner_node.isa[RepeatNode]() else:
         return False
     comptime inner = inner_node[RepeatNode]
     comptime if not (
@@ -986,7 +986,7 @@ def _is_start_assertion_node[nodes: List[RegexNode], node_index: Int]() -> Bool:
 def _simple_infix_literal_item_from[
     nodes: List[RegexNode], sequence: SequenceNode, item: Int, found: Int
 ]() -> Int:
-    comptime __guard item != sequence.count else:
+    comptime guard item != sequence.count else:
         return found
     comptime node_index = sequence.items[item]
     comptime node = nodes[node_index]
@@ -1025,7 +1025,7 @@ def _simple_infix_literal_item_for_root[
     nodes: List[RegexNode], node_index: Int
 ]() -> Int:
     comptime node = nodes[node_index]
-    comptime __guard node.isa[SequenceNode]() else:
+    comptime guard node.isa[SequenceNode]() else:
         return -1
     comptime sequence = node[SequenceNode]
     comptime item = _simple_infix_literal_item_from[nodes, sequence, 0, -1]()
@@ -1048,7 +1048,7 @@ def _simple_infix_literal_item_for_root[
 def _simple_class_anchor_item_from[
     nodes: List[RegexNode], sequence: SequenceNode, item: Int, best: Int
 ]() -> Int:
-    comptime __guard item != sequence.count else:
+    comptime guard item != sequence.count else:
         return best
     comptime node_index = sequence.items[item]
     comptime node = nodes[node_index]
@@ -1090,14 +1090,14 @@ def _leading_repeat_literal_item[
 ]() -> Int:
     """Return the mandatory literal after a leading one-byte repeat."""
     comptime node = nodes[node_index]
-    comptime __guard node.isa[SequenceNode]() else:
+    comptime guard node.isa[SequenceNode]() else:
         return -1
     comptime sequence = node[SequenceNode]
-    comptime __guard sequence.count >= 2 else:
+    comptime guard sequence.count >= 2 else:
         return -1
     comptime repeat_node = nodes[sequence.items[0]]
     comptime literal_node = nodes[sequence.items[1]]
-    comptime __guard (
+    comptime guard (
         repeat_node.isa[RepeatNode]() and literal_node.isa[LiteralNode]()
     ) else:
         return -1
@@ -1122,7 +1122,7 @@ def _literal_bytes_all_accepted_by_node[
     nodes: List[RegexNode], node_index: Int, literal: String, position: Int
 ]() -> Bool:
     """Return whether every literal byte belongs to one byte predicate."""
-    comptime __guard position != literal.byte_length() else:
+    comptime guard position != literal.byte_length() else:
         return True
     comptime if not _one_byte_atom_accepts[nodes, node_index](
         Int(literal.as_bytes()[position])
@@ -1138,16 +1138,14 @@ def _is_reverse_suffix_class_sequence[
 ]() -> Bool:
     """Recognize `one-byte literal class* one-byte` sequences."""
     comptime node = nodes[node_index]
-    comptime __guard node.isa[SequenceNode]() else:
+    comptime guard node.isa[SequenceNode]() else:
         return False
     comptime sequence = node[SequenceNode]
-    comptime __guard sequence.count == 4 else:
+    comptime guard sequence.count == 4 else:
         return False
     comptime middle = nodes[sequence.items[2]]
     comptime literal = nodes[sequence.items[1]]
-    comptime __guard middle.isa[RepeatNode]() and literal.isa[
-        LiteralNode
-    ]() else:
+    comptime guard middle.isa[RepeatNode]() and literal.isa[LiteralNode]() else:
         return False
     comptime repeat = middle[RepeatNode]
     return (
@@ -1164,10 +1162,10 @@ def _unbounded_char_repeat_kind[
 ]() -> Int:
     """Return the repeated character-class kind, or -1."""
     comptime node = nodes[node_index]
-    comptime __guard node.isa[RepeatNode]() else:
+    comptime guard node.isa[RepeatNode]() else:
         return -1
     comptime repeat = node[RepeatNode]
-    comptime __guard repeat.minimum == minimum and repeat.maximum == -1 else:
+    comptime guard repeat.minimum == minimum and repeat.maximum == -1 else:
         return -1
     comptime child = nodes[repeat.child]
     comptime if child.isa[CharClassNode]():
@@ -1191,10 +1189,10 @@ def _is_whole_input_dotall_star[
     comptime if _is_zero_or_more_dotall[nodes, node_index]():
         return True
     comptime node = nodes[node_index]
-    comptime __guard node.isa[SequenceNode]() else:
+    comptime guard node.isa[SequenceNode]() else:
         return False
     comptime sequence = node[SequenceNode]
-    comptime __guard sequence.count == 2 else:
+    comptime guard sequence.count == 2 else:
         return False
     comptime if nodes[sequence.items[0]].isa[EmptyNode]():
         return _is_zero_or_more_dotall[nodes, sequence.items[1]]()
@@ -1209,10 +1207,10 @@ def _unicode_dot_kind[nodes: List[RegexNode], node_index: Int]() -> Int:
         comptime if kind == CHAR_UNICODE_DOT or kind == CHAR_UNICODE_DOTALL:
             return kind
         return -1
-    comptime __guard node.isa[SequenceNode]() else:
+    comptime guard node.isa[SequenceNode]() else:
         return -1
     comptime sequence = node[SequenceNode]
-    comptime __guard sequence.count == 2 else:
+    comptime guard sequence.count == 2 else:
         return -1
     comptime if nodes[sequence.items[0]].isa[EmptyNode]():
         return _unicode_dot_kind[nodes, sequence.items[1]]()
@@ -1224,10 +1222,10 @@ def _is_unicode_dotall_plus[nodes: List[RegexNode], node_index: Int]() -> Bool:
     comptime kind = _unbounded_char_repeat_kind[nodes, node_index, 1]()
     comptime if kind >= 0:
         return kind == CHAR_UNICODE_DOTALL
-    comptime __guard node.isa[SequenceNode]() else:
+    comptime guard node.isa[SequenceNode]() else:
         return False
     comptime sequence = node[SequenceNode]
-    comptime __guard sequence.count == 2 else:
+    comptime guard sequence.count == 2 else:
         return False
     comptime if nodes[sequence.items[0]].isa[EmptyNode]():
         return _is_unicode_dotall_plus[nodes, sequence.items[1]]()
@@ -1280,7 +1278,7 @@ def _is_multiline_whole_line_sequence[
     comptime start = nodes[sequence.items[offset]]
     comptime repeat_node = nodes[sequence.items[offset + 1]]
     comptime end = nodes[sequence.items[offset + 2]]
-    comptime __guard (
+    comptime guard (
         start.isa[ZeroWidthNode]()
         and repeat_node.isa[RepeatNode]()
         and end.isa[ZeroWidthNode]()
@@ -1302,12 +1300,12 @@ def _is_multiline_whole_line_sequence[
 def _is_multiline_whole_line[nodes: List[RegexNode], node_index: Int]() -> Bool:
     """Recognize `(?m)^.*$`, whose search result is always true."""
     comptime node = nodes[node_index]
-    comptime __guard node.isa[SequenceNode]() else:
+    comptime guard node.isa[SequenceNode]() else:
         return False
     comptime sequence = node[SequenceNode]
     comptime if sequence.count == 3:
         return _is_multiline_whole_line_sequence[nodes, sequence, 0]()
-    comptime __guard sequence.count == 4 else:
+    comptime guard sequence.count == 4 else:
         return False
     comptime if nodes[sequence.items[0]].isa[EmptyNode]():
         return _is_multiline_whole_line_sequence[nodes, sequence, 1]()
@@ -1322,7 +1320,7 @@ def _is_anchored_prefix_delimited_line_at[
     comptime prefix_node = nodes[sequence.items[1 + offset]]
     comptime body_node = nodes[sequence.items[3 + offset]]
     comptime end = nodes[sequence.items[5 + offset]]
-    comptime __guard (
+    comptime guard (
         start.isa[ZeroWidthNode]()
         and start[ZeroWidthNode].kind == ASSERT_INPUT_START
         and prefix_node.isa[RepeatNode]()
@@ -1359,7 +1357,7 @@ def _anchored_prefix_delimited_line_offset[
     nodes: List[RegexNode], node_index: Int
 ]() -> Int:
     comptime node = nodes[node_index]
-    comptime __guard node.isa[SequenceNode]() else:
+    comptime guard node.isa[SequenceNode]() else:
         return -1
     comptime sequence = node[SequenceNode]
     comptime if sequence.count == 6:
@@ -1385,10 +1383,10 @@ def _is_adjacent_dot_stars_around_literal[
 ]() -> Bool:
     """Recognize `.*.*literal.*` for linear line-oriented execution."""
     comptime node = nodes[node_index]
-    comptime __guard node.isa[SequenceNode]() else:
+    comptime guard node.isa[SequenceNode]() else:
         return False
     comptime sequence = node[SequenceNode]
-    comptime __guard sequence.count == 4 else:
+    comptime guard sequence.count == 4 else:
         return False
     comptime literal = nodes[sequence.items[2]]
     return (
@@ -1405,24 +1403,24 @@ def _is_greedy_dot_complement_alternation[
 ]() -> Bool:
     """Recognize greedy `.*[^class]|[class]` byte alternations."""
     comptime node = nodes[node_index]
-    comptime __guard node.isa[OrNode]() else:
+    comptime guard node.isa[OrNode]() else:
         return False
     comptime alternation = node[OrNode]
-    comptime __guard alternation.count == 2 else:
+    comptime guard alternation.count == 2 else:
         return False
     comptime first_node = nodes[alternation.options[0]]
     comptime fallback_node = nodes[alternation.options[1]]
-    comptime __guard (
+    comptime guard (
         first_node.isa[SequenceNode]() and fallback_node.isa[BracketClassNode]()
     ) else:
         return False
     comptime first = first_node[SequenceNode]
     comptime fallback = fallback_node[BracketClassNode]
-    comptime __guard first.count == 2 else:
+    comptime guard first.count == 2 else:
         return False
     comptime repeat_node = nodes[first.items[0]]
     comptime terminal_node = nodes[first.items[1]]
-    comptime __guard (
+    comptime guard (
         repeat_node.isa[RepeatNode]() and terminal_node.isa[BracketClassNode]()
     ) else:
         return False
@@ -1443,16 +1441,16 @@ def _prefixed_nested_dot_literal_index[
 ]() -> Int:
     """Return `L` for `required nullable nullable (nullable .* (.*L.*))`."""
     comptime node = nodes[node_index]
-    comptime __guard node.isa[SequenceNode]() else:
+    comptime guard node.isa[SequenceNode]() else:
         return -1
     comptime root = node[SequenceNode]
-    comptime __guard root.count == 4 else:
+    comptime guard root.count == 4 else:
         return -1
     comptime prefix_node = nodes[root.items[0]]
     comptime nullable_one_node = nodes[root.items[1]]
     comptime nullable_two_node = nodes[root.items[2]]
     comptime tail_node = nodes[root.items[3]]
-    comptime __guard (
+    comptime guard (
         prefix_node.isa[RepeatNode]()
         and nullable_one_node.isa[RepeatNode]()
         and nullable_two_node.isa[RepeatNode]()
@@ -1463,7 +1461,7 @@ def _prefixed_nested_dot_literal_index[
     comptime nullable_one = nullable_one_node[RepeatNode]
     comptime nullable_two = nullable_two_node[RepeatNode]
     comptime tail = tail_node[SequenceNode]
-    comptime __guard (
+    comptime guard (
         prefix.minimum > 0
         and nullable_one.minimum == 0
         and nullable_two.minimum == 0
@@ -1472,16 +1470,16 @@ def _prefixed_nested_dot_literal_index[
         return -1
     comptime decoration_node = nodes[tail.items[0]]
     comptime core_node = nodes[tail.items[2]]
-    comptime __guard (
+    comptime guard (
         decoration_node.isa[RepeatNode]() and core_node.isa[SequenceNode]()
     ) else:
         return -1
     comptime decoration = decoration_node[RepeatNode]
     comptime core = core_node[SequenceNode]
-    comptime __guard decoration.minimum == 0 and core.count == 3 else:
+    comptime guard decoration.minimum == 0 and core.count == 3 else:
         return -1
     comptime literal_node = nodes[core.items[1]]
-    comptime __guard literal_node.isa[LiteralNode]() else:
+    comptime guard literal_node.isa[LiteralNode]() else:
         return -1
     comptime literal = literal_node[LiteralNode]
     comptime if (
@@ -1499,21 +1497,21 @@ def _is_repeated_lazy_dot_delimiter_suffix[
 ]() -> Bool:
     """Recognize `(.*?D){n}S` with one-byte literal `D` and `S`."""
     comptime node = nodes[node_index]
-    comptime __guard node.isa[SequenceNode]() else:
+    comptime guard node.isa[SequenceNode]() else:
         return False
     comptime root = node[SequenceNode]
-    comptime __guard root.count == 2 else:
+    comptime guard root.count == 2 else:
         return False
     comptime repeated_node = nodes[root.items[0]]
     comptime suffix_node = nodes[root.items[1]]
-    comptime __guard (
+    comptime guard (
         repeated_node.isa[RepeatNode]() and suffix_node.isa[LiteralNode]()
     ) else:
         return False
     comptime repeated = repeated_node[RepeatNode]
     comptime child_node = nodes[repeated.child]
     comptime suffix = suffix_node[LiteralNode]
-    comptime __guard (
+    comptime guard (
         repeated.minimum > 0
         and repeated.minimum == repeated.maximum
         and child_node.isa[SequenceNode]()
@@ -1521,11 +1519,11 @@ def _is_repeated_lazy_dot_delimiter_suffix[
     ) else:
         return False
     comptime child = child_node[SequenceNode]
-    comptime __guard child.count == 2 else:
+    comptime guard child.count == 2 else:
         return False
     comptime dot_node = nodes[child.items[0]]
     comptime delimiter_node = nodes[child.items[1]]
-    comptime __guard (
+    comptime guard (
         dot_node.isa[RepeatNode]() and delimiter_node.isa[LiteralNode]()
     ) else:
         return False
@@ -1558,17 +1556,17 @@ def _two_delimiter_bracket_runs_plan[
 ]() -> Optional[_TwoDelimiterBracketRunsPlan]:
     """Extract the pieces of `A+D B+D+` when all runs are byte brackets."""
     comptime node = nodes[node_index]
-    comptime __guard node.isa[SequenceNode]() else:
+    comptime guard node.isa[SequenceNode]() else:
         return None
     comptime sequence = node[SequenceNode]
-    comptime __guard sequence.count == 5 else:
+    comptime guard sequence.count == 5 else:
         return None
     comptime left_node = nodes[sequence.items[0]]
     comptime first_delimiter_node = nodes[sequence.items[1]]
     comptime middle_node = nodes[sequence.items[2]]
     comptime second_delimiter_node = nodes[sequence.items[3]]
     comptime right_node = nodes[sequence.items[4]]
-    comptime __guard (
+    comptime guard (
         left_node.isa[RepeatNode]()
         and first_delimiter_node.isa[LiteralNode]()
         and middle_node.isa[RepeatNode]()
@@ -1584,7 +1582,7 @@ def _two_delimiter_bracket_runs_plan[
     comptime left_child = nodes[left.child]
     comptime middle_child = nodes[middle.child]
     comptime right_child = nodes[right.child]
-    comptime __guard (
+    comptime guard (
         left_child.isa[BracketClassNode]()
         and middle_child.isa[BracketClassNode]()
         and right_child.isa[BracketClassNode]()
@@ -1623,16 +1621,14 @@ def _is_leading_class_literal_search[
 ]() -> Bool:
     """Recognize `class* literal ($|.*)` for reverse-prefix matching."""
     comptime node = nodes[node_index]
-    comptime __guard node.isa[SequenceNode]() else:
+    comptime guard node.isa[SequenceNode]() else:
         return False
     comptime sequence = node[SequenceNode]
-    comptime __guard sequence.count == 3 else:
+    comptime guard sequence.count == 3 else:
         return False
     comptime prefix = nodes[sequence.items[0]]
     comptime middle = nodes[sequence.items[1]]
-    comptime __guard prefix.isa[RepeatNode]() and middle.isa[
-        LiteralNode
-    ]() else:
+    comptime guard prefix.isa[RepeatNode]() and middle.isa[LiteralNode]() else:
         return False
     comptime repeat = prefix[RepeatNode]
     comptime if middle[LiteralNode].value.byte_length() > 0:
@@ -1680,7 +1676,7 @@ def _fixed_repeat_mask[
     repetition: Int,
     pattern_offset: Int,
 ](text: StringSpan, block_start: Int) -> SIMD[.bool, width]:
-    comptime __guard repetition != repeat.minimum else:
+    comptime guard repetition != repeat.minimum else:
         return SIMD[.bool, width](fill=True)
     comptime child_width = _fixed_node_width[nodes, repeat.child]()
     return _fixed_node_mask[
@@ -1707,7 +1703,7 @@ def _fixed_sequence_mask[
     item: Int,
     pattern_offset: Int,
 ](text: StringSpan, block_start: Int) -> SIMD[.bool, width]:
-    comptime __guard item != sequence.count else:
+    comptime guard item != sequence.count else:
         return SIMD[.bool, width](fill=True)
     comptime child = sequence.items[item]
     comptime child_width = _fixed_node_width[nodes, child]()

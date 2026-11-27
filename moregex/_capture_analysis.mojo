@@ -63,7 +63,7 @@ def _constant_capture_participation_sequence[
     nodes: List[RegexNode], sequence: SequenceNode, item: Int
 ]() -> Int:
     """Return the participating capture count, or -1 when it can vary."""
-    comptime __guard item != sequence.count else:
+    comptime guard item != sequence.count else:
         return 0
     comptime head = _constant_capture_participation[
         nodes, sequence.items[item]
@@ -80,7 +80,7 @@ def _constant_capture_participation_alternation[
     nodes: List[RegexNode], alternation: OrNode
 ]() -> Int:
     """Return a common alternative capture count, or -1 when it varies."""
-    comptime __guard alternation.count != 0 else:
+    comptime guard alternation.count != 0 else:
         return 0
     comptime expected = _constant_capture_participation[
         nodes, alternation.options[0]

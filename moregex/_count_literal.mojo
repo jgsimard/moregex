@@ -63,7 +63,7 @@ def _count_static_literal[
 
 def _literal_has_unique_first_byte[value: String]() -> Bool:
     """Return whether literal matches can never overlap one another."""
-    comptime __guard value.byte_length() >= 2 else:
+    comptime guard value.byte_length() >= 2 else:
         return False
     comptime first = value.as_bytes()[0]
     comptime for i in range(1, value.byte_length()):
@@ -131,7 +131,7 @@ def _literal_unique_high_byte_offset[value: String]() -> Int:
     """Return a unique non-ASCII byte offset suitable as a SIMD anchor."""
     comptime for position in range(value.byte_length()):
         comptime byte = Int(value.as_bytes()[position])
-        comptime __guard byte >= 0x80 else:
+        comptime guard byte >= 0x80 else:
             continue
         var occurrences = 0
         comptime for candidate in range(value.byte_length()):

@@ -86,7 +86,7 @@ def _casefold_alternation_match_length_at[
         comptime option_index = alternation.options[i]
         comptime sequence = nodes[option_index][SequenceNode]
         comptime match_width = _fixed_node_width[nodes, option_index]()
-        comptime __guard match_width > 0 else:
+        comptime guard match_width > 0 else:
             var result = _match_node[nodes, option_index](text, start)
             if result:
                 return result.unsafe_value().consumed()

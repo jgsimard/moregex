@@ -53,7 +53,7 @@ def _same_byte_bracket[
 
 def _is_utf8_byte_sequence[nodes: List[RegexNode], node_index: Int]() -> Bool:
     comptime node = nodes[node_index]
-    comptime __guard node.isa[SequenceNode]() else:
+    comptime guard node.isa[SequenceNode]() else:
         return False
     comptime sequence = node[SequenceNode]
     comptime if sequence.count < 2 or sequence.count > 4:
@@ -66,7 +66,7 @@ def _is_utf8_byte_sequence[nodes: List[RegexNode], node_index: Int]() -> Bool:
 
 def _is_utf8_byte_class[nodes: List[RegexNode], node_index: Int]() -> Bool:
     comptime node = nodes[node_index]
-    comptime __guard node.isa[OrNode]() else:
+    comptime guard node.isa[OrNode]() else:
         return False
     comptime alternation = node[OrNode]
     comptime if alternation.count < 2:
@@ -74,7 +74,7 @@ def _is_utf8_byte_class[nodes: List[RegexNode], node_index: Int]() -> Bool:
     comptime for i in range(alternation.count):
         comptime option_index = alternation.options[i]
         comptime option = nodes[option_index]
-        comptime __guard (
+        comptime guard (
             option.isa[BracketClassNode]()
             or _is_utf8_byte_sequence[nodes, option_index]()
         ) else:
@@ -89,7 +89,7 @@ def _is_utf8_byte_class_repeat[
     nodes: List[RegexNode], root_index: Int
 ]() -> Bool:
     comptime root = nodes[root_index]
-    comptime __guard root.isa[RepeatNode]() else:
+    comptime guard root.isa[RepeatNode]() else:
         return False
     comptime repeat = root[RepeatNode]
     return repeat.minimum > 0 and _is_utf8_byte_class[nodes, repeat.child]()
@@ -97,7 +97,7 @@ def _is_utf8_byte_class_repeat[
 
 def _is_positive_utf8_repeat[nodes: List[RegexNode], node_index: Int]() -> Bool:
     comptime node = nodes[node_index]
-    comptime __guard node.isa[RepeatNode]() else:
+    comptime guard node.isa[RepeatNode]() else:
         return False
     comptime repeat = node[RepeatNode]
     return (
@@ -111,7 +111,7 @@ def _is_one_byte_separator[nodes: List[RegexNode], node_index: Int]() -> Bool:
     comptime node = nodes[node_index]
     comptime if node.isa[BracketClassNode]():
         return True
-    comptime __guard node.isa[OrNode]() else:
+    comptime guard node.isa[OrNode]() else:
         return False
     comptime alternation = node[OrNode]
     comptime if alternation.count == 0:
@@ -129,7 +129,7 @@ def _is_exact_utf8_class_sequence[
 ]() -> Bool:
     """Recognize exact UTF-8 class runs separated by one-byte classes."""
     comptime root = nodes[root_index]
-    comptime __guard root.isa[SequenceNode]() else:
+    comptime guard root.isa[SequenceNode]() else:
         return False
     comptime sequence = root[SequenceNode]
     comptime if sequence.count < 3 or sequence.count % 2 == 0:
@@ -137,7 +137,7 @@ def _is_exact_utf8_class_sequence[
     comptime for item in range(sequence.count):
         comptime if item % 2 == 0:
             comptime node = nodes[sequence.items[item]]
-            comptime __guard node.isa[RepeatNode]() else:
+            comptime guard node.isa[RepeatNode]() else:
                 return False
             comptime repeat = node[RepeatNode]
             comptime if (
@@ -158,10 +158,10 @@ def _is_utf8_class_literal_infix_option[
     nodes: List[RegexNode], node_index: Int
 ]() -> Bool:
     comptime node = nodes[node_index]
-    comptime __guard node.isa[SequenceNode]() else:
+    comptime guard node.isa[SequenceNode]() else:
         return False
     comptime sequence = node[SequenceNode]
-    comptime __guard sequence.count == 3 else:
+    comptime guard sequence.count == 3 else:
         return False
     comptime middle = nodes[sequence.items[1]]
     return (
@@ -176,7 +176,7 @@ def _is_utf8_class_literal_infix_alternation[
     nodes: List[RegexNode], root_index: Int
 ]() -> Bool:
     comptime root = nodes[root_index]
-    comptime __guard root.isa[OrNode]() else:
+    comptime guard root.isa[OrNode]() else:
         return False
     comptime alternation = root[OrNode]
     comptime if alternation.count == 0:
@@ -194,15 +194,15 @@ def _is_utf8_class_separated_literal_infix[
 ]() -> Bool:
     """Recognize `utf8+ byte+ literal byte+ utf8+` sequences."""
     comptime root = nodes[root_index]
-    comptime __guard root.isa[SequenceNode]() else:
+    comptime guard root.isa[SequenceNode]() else:
         return False
     comptime sequence = root[SequenceNode]
-    comptime __guard sequence.count == 5 else:
+    comptime guard sequence.count == 5 else:
         return False
     comptime literal = nodes[sequence.items[2]]
     comptime left_separator = nodes[sequence.items[1]]
     comptime right_separator = nodes[sequence.items[3]]
-    comptime __guard (
+    comptime guard (
         literal.isa[LiteralNode]()
         and literal[LiteralNode].value.byte_length() != 0
         and left_separator.isa[RepeatNode]()
@@ -277,7 +277,7 @@ def _utf8_ascii_masks[
     comptime alternation = nodes[node_index][OrNode]
     comptime for option in range(alternation.count):
         comptime node = nodes[alternation.options[option]]
-        comptime __guard node.isa[BracketClassNode]() else:
+        comptime guard node.isa[BracketClassNode]() else:
             continue
         comptime bracket = node[BracketClassNode]
         comptime for item in range(bracket.count):
@@ -297,10 +297,10 @@ def _utf8_two_byte_suffix_masks[
     comptime alternation = nodes[node_index][OrNode]
     comptime for option in range(alternation.count):
         comptime node = nodes[alternation.options[option]]
-        comptime __guard node.isa[SequenceNode]() else:
+        comptime guard node.isa[SequenceNode]() else:
             continue
         comptime sequence = node[SequenceNode]
-        comptime __guard sequence.count == 2 else:
+        comptime guard sequence.count == 2 else:
             continue
         comptime lead = nodes[sequence.items[0]][BracketClassNode]
         comptime suffix = nodes[sequence.items[1]][BracketClassNode]
@@ -308,7 +308,7 @@ def _utf8_two_byte_suffix_masks[
             comptime for lead_value in range(
                 lead.lows[lead_item], lead.highs[lead_item] + 1
             ):
-                comptime __guard 0xC0 <= lead_value <= 0xDF else:
+                comptime guard 0xC0 <= lead_value <= 0xDF else:
                     continue
                 comptime for suffix_item in range(suffix.count):
                     comptime for suffix_value in range(
@@ -345,7 +345,7 @@ def _has_prior_sequence_prefix[
     comptime first = nodes[option.items[0]][BracketClassNode]
     comptime for i in range(option_position):
         comptime prior = nodes[alternation.options[i]]
-        comptime __guard prior.isa[SequenceNode]() else:
+        comptime guard prior.isa[SequenceNode]() else:
             continue
         comptime sequence = prior[SequenceNode]
         comptime prior_first = nodes[sequence.items[0]][BracketClassNode]
@@ -399,7 +399,7 @@ def _utf8_byte_class_width[
         if value < 128:
             comptime for i in range(alternation.count):
                 comptime option = nodes[alternation.options[i]]
-                comptime __guard option.isa[BracketClassNode]() else:
+                comptime guard option.isa[BracketClassNode]() else:
                     continue
                 comptime bracket = option[BracketClassNode]
                 if _bracket_accepts[bracket](value):
@@ -408,7 +408,7 @@ def _utf8_byte_class_width[
     comptime for i in range(alternation.count):
         comptime option_index = alternation.options[i]
         comptime option = nodes[option_index]
-        comptime __guard option.isa[SequenceNode]() else:
+        comptime guard option.isa[SequenceNode]() else:
             comptime if not _utf8_class_is_ascii_partitioned[
                 nodes, alternation
             ]():
@@ -416,7 +416,7 @@ def _utf8_byte_class_width[
                 if _bracket_accepts[bracket](value):
                     return 1
             continue
-        comptime __guard not _has_prior_sequence_prefix[
+        comptime guard not _has_prior_sequence_prefix[
             nodes, alternation, i
         ]() else:
             continue
@@ -426,13 +426,13 @@ def _utf8_byte_class_width[
             comptime for j in range(i, alternation.count):
                 comptime candidate_index = alternation.options[j]
                 comptime candidate = nodes[candidate_index]
-                comptime __guard candidate.isa[SequenceNode]() else:
+                comptime guard candidate.isa[SequenceNode]() else:
                     continue
                 comptime candidate_sequence = candidate[SequenceNode]
                 comptime candidate_first = nodes[candidate_sequence.items[0]][
                     BracketClassNode
                 ]
-                comptime __guard _same_byte_bracket[
+                comptime guard _same_byte_bracket[
                     first, candidate_first
                 ]() else:
                     continue

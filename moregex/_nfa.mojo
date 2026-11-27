@@ -148,7 +148,7 @@ def _static_transitions[
     var matches = UInt64(0)
     comptime for pc in range(state_count):
         comptime instruction = program[pc]
-        comptime __guard (
+        comptime guard (
             instruction.kind == _NFA_BYTE
             or instruction.kind == _NFA_CLASS
             or instruction.kind == _NFA_BRACKET

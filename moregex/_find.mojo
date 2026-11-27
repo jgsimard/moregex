@@ -187,10 +187,10 @@ def _capture_delimiter_is_disjoint[
     nodes: List[RegexNode], delimiter_index: Int, atom_index: Int
 ]() -> Bool:
     comptime node = nodes[delimiter_index]
-    comptime __guard node.isa[LiteralNode]() else:
+    comptime guard node.isa[LiteralNode]() else:
         return False
     comptime delimiter = node[LiteralNode]
-    comptime __guard delimiter.value.byte_length() == 1 else:
+    comptime guard delimiter.value.byte_length() == 1 else:
         return False
     comptime value = Int(delimiter.value.as_bytes()[0])
     return not _byte_capture_atom_accepts[nodes, atom_index](value)
@@ -200,7 +200,7 @@ def _is_delimited_capture_field[
     regex: Regex, root: SequenceNode, group: Int
 ]() -> Bool:
     comptime node = regex.nodes[root.items[2 * group - 1]]
-    comptime __guard node.isa[CaptureNode]() else:
+    comptime guard node.isa[CaptureNode]() else:
         return False
     comptime capture = node[CaptureNode]
     comptime if capture.index != group:
@@ -264,20 +264,20 @@ def _capture_sequence_stops_before_literal[
     comptime capture = regex.nodes[capture_index][CaptureNode]
     comptime child = regex.nodes[capture.child]
     comptime delimiter = regex.nodes[delimiter_index]
-    comptime __guard (
+    comptime guard (
         child.isa[SequenceNode]()
         and delimiter.isa[LiteralNode]()
         and delimiter[LiteralNode].value.byte_length() == 1
     ) else:
         return False
     comptime sequence = child[SequenceNode]
-    comptime __guard sequence.count != 0 else:
+    comptime guard sequence.count != 0 else:
         return False
     comptime final = regex.nodes[sequence.items[sequence.count - 1]]
-    comptime __guard final.isa[RepeatNode]() else:
+    comptime guard final.isa[RepeatNode]() else:
         return False
     comptime repeat = final[RepeatNode]
-    comptime __guard _is_byte_capture_atom[regex.nodes, repeat.child]() else:
+    comptime guard _is_byte_capture_atom[regex.nodes, repeat.child]() else:
         return False
     comptime value = Int(delimiter[LiteralNode].value.as_bytes()[0])
     return not _byte_capture_atom_accepts[regex.nodes, repeat.child](value)
@@ -285,15 +285,15 @@ def _capture_sequence_stops_before_literal[
 
 def _is_anchored_lazy_capture_record[regex: Regex]() -> Bool:
     """Recognize deterministic captured prefixes followed by a lazy body."""
-    comptime __guard regex.capture_count == 5 else:
+    comptime guard regex.capture_count == 5 else:
         return False
     comptime root_node = regex.nodes[regex.capture_root]
-    comptime __guard root_node.isa[SequenceNode]() else:
+    comptime guard root_node.isa[SequenceNode]() else:
         return False
     comptime root = root_node[SequenceNode]
-    comptime __guard root.count == 13 else:
+    comptime guard root.count == 13 else:
         return False
-    comptime __guard (
+    comptime guard (
         _is_exact_assertion[regex.nodes, root.items[0], ASSERT_INPUT_START]()
         and _is_exact_assertion[regex.nodes, root.items[12], ASSERT_INPUT_END]()
         and _is_capture_group_at[regex, root, 1, 1]()
@@ -317,7 +317,7 @@ def _is_anchored_lazy_capture_record[regex: Regex]() -> Bool:
     comptime tail = regex.nodes[root.items[10]][CaptureNode]
     comptime body_repeat = regex.nodes[body.child]
     comptime tail_repeat = regex.nodes[tail.child]
-    comptime __guard (
+    comptime guard (
         _is_byte_capture_atom[regex.nodes, level.child]()
         and _is_byte_capture_atom[regex.nodes, root.items[4]]()
         and regex.nodes[header.child].isa[RepeatNode]()
@@ -328,7 +328,7 @@ def _is_anchored_lazy_capture_record[regex: Regex]() -> Bool:
     comptime lazy = body_repeat[RepeatNode]
     comptime body_atom = regex.nodes[lazy.child]
     comptime suffix = tail_repeat[RepeatNode]
-    comptime __guard body_atom.isa[CharClassNode]() else:
+    comptime guard body_atom.isa[CharClassNode]() else:
         return False
     return (
         lazy.minimum == 0
@@ -511,7 +511,7 @@ def _fixed_capture_sequence_item_mask[
     elif node.isa[RepeatNode]():
         comptime repeat = node[RepeatNode]
         comptime child = regex.nodes[repeat.child]
-        comptime __guard (
+        comptime guard (
             item + 1 == sequence.count
             and repeat.minimum == 0
             and repeat.maximum == 1
@@ -539,7 +539,7 @@ def _is_fixed_capture_sequence[regex: Regex]() -> Bool:
     comptime if regex.capture_count == 0:
         return False
     comptime root_node = regex.nodes[regex.capture_root]
-    comptime __guard root_node.isa[SequenceNode]() else:
+    comptime guard root_node.isa[SequenceNode]() else:
         return False
     comptime root = root_node[SequenceNode]
     var mask = 0
@@ -619,7 +619,7 @@ def _capture_stops_before_delimiter[
     delimiter_index: Int,
 ]() -> Bool:
     comptime node = regex.nodes[capture_index]
-    comptime __guard node.isa[CaptureNode]() else:
+    comptime guard node.isa[CaptureNode]() else:
         return False
     comptime capture = node[CaptureNode]
     comptime if (
@@ -630,7 +630,7 @@ def _capture_stops_before_delimiter[
     comptime if _fixed_node_width[regex.nodes, capture.child]() > 0:
         return True
     comptime child = regex.nodes[capture.child]
-    comptime __guard child.isa[RepeatNode]() else:
+    comptime guard child.isa[RepeatNode]() else:
         return False
     comptime repeat = child[RepeatNode]
     comptime if repeat.maximum != 0 and _is_byte_capture_atom[
@@ -646,27 +646,27 @@ def _is_optional_delimited_capture_tail[
     regex: Regex, node_index: Int, group: Int
 ]() -> Bool:
     comptime node = regex.nodes[node_index]
-    comptime __guard node.isa[RepeatNode]() else:
+    comptime guard node.isa[RepeatNode]() else:
         return False
     comptime repeat = node[RepeatNode]
     comptime child = regex.nodes[repeat.child]
-    comptime __guard (
+    comptime guard (
         repeat.minimum == 0
         and repeat.maximum == 1
         and child.isa[SequenceNode]()
     ) else:
         return False
     comptime sequence = child[SequenceNode]
-    comptime __guard sequence.count == 2 else:
+    comptime guard sequence.count == 2 else:
         return False
     comptime delimiter = regex.nodes[sequence.items[0]]
     comptime capture_node = regex.nodes[sequence.items[1]]
-    comptime __guard (
+    comptime guard (
         delimiter.isa[LiteralNode]() and capture_node.isa[CaptureNode]()
     ) else:
         return False
     comptime capture = capture_node[CaptureNode]
-    comptime __guard (
+    comptime guard (
         delimiter[LiteralNode].value.byte_length() == 1
         and capture.index == group
         and _capture_subtree_mask[regex.nodes, capture.child]() == 0
@@ -691,7 +691,7 @@ def _is_delimited_capture_record_with_optional_tail[regex: Regex]() -> Bool:
     comptime if regex.capture_count < 2:
         return False
     comptime root_node = regex.nodes[regex.capture_root]
-    comptime __guard root_node.isa[SequenceNode]() else:
+    comptime guard root_node.isa[SequenceNode]() else:
         return False
     comptime root = root_node[SequenceNode]
     comptime if root.count != 2 * regex.capture_count:
@@ -713,7 +713,7 @@ def _is_delimited_capture_record_with_optional_tail[regex: Regex]() -> Bool:
         ]():
             return False
     comptime tail_index = root.items[root.count - 2]
-    comptime __guard _is_optional_delimited_capture_tail[
+    comptime guard _is_optional_delimited_capture_tail[
         regex, tail_index, regex.capture_count
     ]() else:
         return False
@@ -784,7 +784,7 @@ def _is_captured_fixed_width_alternation_node[
     regex: Regex, node_index: Int
 ]() -> Bool:
     comptime node = regex.nodes[node_index]
-    comptime __guard node.isa[OrNode]() else:
+    comptime guard node.isa[OrNode]() else:
         return False
     comptime alternation = node[OrNode]
     comptime if alternation.count < 2:
@@ -809,7 +809,7 @@ def _captured_fixed_width_alternation_index[regex: Regex]() -> Int:
         regex, regex.capture_root
     ]():
         return regex.capture_root
-    comptime __guard root.isa[SequenceNode]() else:
+    comptime guard root.isa[SequenceNode]() else:
         return -1
     comptime sequence = root[SequenceNode]
     comptime if (
@@ -870,28 +870,28 @@ def _find_captured_fixed_width_alternation[
 def _is_literal_capture_run_alternation[regex: Regex]() -> Bool:
     """Recognize `literal(class+)|...` in the capture-preserving AST."""
     comptime root = regex.nodes[regex.capture_root]
-    comptime __guard root.isa[OrNode]() else:
+    comptime guard root.isa[OrNode]() else:
         return False
     comptime alternation = root[OrNode]
     comptime if alternation.count == 0:
         return False
     comptime for option in range(alternation.count):
         comptime node = regex.nodes[alternation.options[option]]
-        comptime __guard node.isa[SequenceNode]() else:
+        comptime guard node.isa[SequenceNode]() else:
             return False
         comptime sequence = node[SequenceNode]
         comptime if sequence.count != 2:
             return False
         comptime literal = regex.nodes[sequence.items[0]]
         comptime capture = regex.nodes[sequence.items[1]]
-        comptime __guard (
+        comptime guard (
             literal.isa[LiteralNode]() and capture.isa[CaptureNode]()
         ) else:
             return False
         comptime if literal[LiteralNode].value.byte_length() == 0:
             return False
         comptime repeat_node = regex.nodes[capture[CaptureNode].child]
-        comptime __guard repeat_node.isa[RepeatNode]() else:
+        comptime guard repeat_node.isa[RepeatNode]() else:
             return False
         comptime repeat = repeat_node[RepeatNode]
         comptime if repeat.minimum <= 0:
@@ -907,24 +907,24 @@ def _is_literal_capture_run_alternation[regex: Regex]() -> Bool:
 def _is_captured_literal_run_alternation[regex: Regex]() -> Bool:
     """Recognize `(literal+)|(literal+)|...` capture alternatives."""
     comptime root = regex.nodes[regex.capture_root]
-    comptime __guard root.isa[OrNode]() else:
+    comptime guard root.isa[OrNode]() else:
         return False
     comptime alternation = root[OrNode]
     comptime if alternation.count == 0:
         return False
     comptime for option in range(alternation.count):
         comptime node = regex.nodes[alternation.options[option]]
-        comptime __guard node.isa[CaptureNode]() else:
+        comptime guard node.isa[CaptureNode]() else:
             return False
         comptime capture = node[CaptureNode]
         comptime repeated = regex.nodes[capture.child]
-        comptime __guard repeated.isa[RepeatNode]() else:
+        comptime guard repeated.isa[RepeatNode]() else:
             return False
         comptime repeat = repeated[RepeatNode]
         comptime if repeat.minimum <= 0:
             return False
         comptime child = regex.nodes[repeat.child]
-        comptime __guard child.isa[LiteralNode]() else:
+        comptime guard child.isa[LiteralNode]() else:
             return False
         comptime if child[LiteralNode].value.byte_length() != 1:
             return False

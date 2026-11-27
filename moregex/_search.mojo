@@ -46,29 +46,29 @@ def _is_unbounded_bracket_repeat[
     nodes: List[RegexNode], node: RegexNode
 ]() -> Bool:
     comptime child = _repeat_child_index[node, 1, -1]()
-    comptime __guard child >= 0 else:
+    comptime guard child >= 0 else:
         return False
     return comptime (nodes[child].isa[BracketClassNode]())
 
 
 def _is_bracket_infix_search[nodes: List[RegexNode], root: RegexNode]() -> Bool:
     """Recognize `bracket+ one-byte-literal bracket+` at compile time."""
-    comptime __guard root.isa[SequenceNode]() else:
+    comptime guard root.isa[SequenceNode]() else:
         return False
     comptime sequence = root[SequenceNode]
-    comptime __guard sequence.count == 3 else:
+    comptime guard sequence.count == 3 else:
         return False
     comptime center = nodes[sequence.items[1]]
-    comptime __guard center.isa[LiteralNode]() else:
+    comptime guard center.isa[LiteralNode]() else:
         return False
     comptime literal = center[LiteralNode]
-    comptime __guard literal.value.byte_length() == 1 else:
+    comptime guard literal.value.byte_length() == 1 else:
         return False
-    comptime __guard _is_unbounded_bracket_repeat[
+    comptime guard _is_unbounded_bracket_repeat[
         nodes, nodes[sequence.items[0]]
     ]() else:
         return False
-    comptime __guard _is_unbounded_bracket_repeat[
+    comptime guard _is_unbounded_bracket_repeat[
         nodes, nodes[sequence.items[2]]
     ]() else:
         return False
@@ -160,7 +160,7 @@ def _search_bracket_infix[
 
 
 def _repeat_child_index[node: RegexNode, minimum: Int, maximum: Int]() -> Int:
-    comptime __guard node.isa[RepeatNode]() else:
+    comptime guard node.isa[RepeatNode]() else:
         return -1
     comptime repeat = node[RepeatNode]
     comptime if repeat.minimum == minimum and repeat.maximum == maximum:
@@ -172,32 +172,32 @@ def _is_prefixed_infix_search[
     nodes: List[RegexNode], root: RegexNode
 ]() -> Bool:
     """Recognize `(bracket bracket*) literal bracket+ optional?`."""
-    comptime __guard root.isa[SequenceNode]() else:
+    comptime guard root.isa[SequenceNode]() else:
         return False
     comptime sequence = root[SequenceNode]
-    comptime __guard sequence.count == 3 or sequence.count == 4 else:
+    comptime guard sequence.count == 3 or sequence.count == 4 else:
         return False
     comptime suffix_ok = sequence.count == 3 or _repeat_child_index[
         nodes[sequence.items[3]], 0, 1
     ]() >= 0
     comptime prefix_node = nodes[sequence.items[0]]
-    comptime __guard suffix_ok and prefix_node.isa[SequenceNode]() else:
+    comptime guard suffix_ok and prefix_node.isa[SequenceNode]() else:
         return False
     comptime prefix = prefix_node[SequenceNode]
-    comptime __guard prefix.count == 2 else:
+    comptime guard prefix.count == 2 else:
         return False
     comptime tail_child = _repeat_child_index[nodes[prefix.items[1]], 0, -1]()
-    comptime __guard (
+    comptime guard (
         nodes[prefix.items[0]].isa[BracketClassNode]()
         and tail_child >= 0
         and nodes[tail_child].isa[BracketClassNode]()
     ) else:
         return False
     comptime center = nodes[sequence.items[1]]
-    comptime __guard center.isa[LiteralNode]() else:
+    comptime guard center.isa[LiteralNode]() else:
         return False
     comptime literal = center[LiteralNode]
-    comptime __guard (
+    comptime guard (
         literal.value.byte_length() > 0
         and _is_unbounded_bracket_repeat[nodes, nodes[sequence.items[2]]]()
     ) else:
@@ -210,18 +210,18 @@ def _is_prefixed_infix_search[
 
 def _is_literal_dot_infix[nodes: List[RegexNode], root: RegexNode]() -> Bool:
     """Recognize byte-oriented `literal .* literal`."""
-    comptime __guard root.isa[SequenceNode]() else:
+    comptime guard root.isa[SequenceNode]() else:
         return False
     comptime sequence = root[SequenceNode]
     comptime offset = 1 if (
         sequence.count == 4 and nodes[sequence.items[0]].isa[EmptyNode]()
     ) else 0
-    comptime __guard sequence.count == offset + 3 else:
+    comptime guard sequence.count == offset + 3 else:
         return False
     comptime prefix = nodes[sequence.items[offset]]
     comptime middle = nodes[sequence.items[offset + 1]]
     comptime suffix = nodes[sequence.items[offset + 2]]
-    comptime __guard (
+    comptime guard (
         prefix.isa[LiteralNode]()
         and prefix[LiteralNode].value.byte_length() > 0
         and middle.isa[RepeatNode]()
@@ -455,7 +455,7 @@ def _search_infix_alternation[
 
 
 def _is_word_boundary_node[node: RegexNode]() -> Bool:
-    comptime __guard node.isa[ZeroWidthNode]() else:
+    comptime guard node.isa[ZeroWidthNode]() else:
         return False
     comptime if node[ZeroWidthNode].kind == ASSERT_WORD_BOUNDARY:
         return True
@@ -466,7 +466,7 @@ def _is_ascii_word_node[nodes: List[RegexNode], node_index: Int]() -> Bool:
     comptime node = nodes[node_index]
     comptime if node.isa[CharClassNode]():
         return node[CharClassNode].kind == CHAR_ASCII_WORD
-    comptime __guard node.isa[BracketClassNode]() else:
+    comptime guard node.isa[BracketClassNode]() else:
         return False
     comptime bracket = node[BracketClassNode]
     comptime for value in range(256):
@@ -477,15 +477,15 @@ def _is_ascii_word_node[nodes: List[RegexNode], node_index: Int]() -> Bool:
 
 def _is_long_word_search[nodes: List[RegexNode], root: RegexNode]() -> Bool:
     """Recognize `\\b\\w{minimum,}\\b` at compile time."""
-    comptime __guard root.isa[SequenceNode]() else:
+    comptime guard root.isa[SequenceNode]() else:
         return False
     comptime sequence = root[SequenceNode]
-    comptime __guard sequence.count == 3 else:
+    comptime guard sequence.count == 3 else:
         return False
-    comptime __guard _is_word_boundary_node[nodes[sequence.items[0]]]() else:
+    comptime guard _is_word_boundary_node[nodes[sequence.items[0]]]() else:
         return False
     comptime middle = nodes[sequence.items[1]]
-    comptime __guard middle.isa[RepeatNode]() else:
+    comptime guard middle.isa[RepeatNode]() else:
         return False
     comptime repeat = middle[RepeatNode]
     return (
@@ -500,14 +500,14 @@ def _is_word_run_literal_suffix[
     nodes: List[RegexNode], root: RegexNode
 ]() -> Bool:
     """Recognize `\\b\\w{minimum,}literal\\b` with an ASCII-word literal."""
-    comptime __guard root.isa[SequenceNode]() else:
+    comptime guard root.isa[SequenceNode]() else:
         return False
     comptime sequence = root[SequenceNode]
-    comptime __guard sequence.count == 4 else:
+    comptime guard sequence.count == 4 else:
         return False
     comptime repeat_node = nodes[sequence.items[1]]
     comptime literal_node = nodes[sequence.items[2]]
-    comptime __guard (
+    comptime guard (
         _is_word_boundary_node[nodes[sequence.items[0]]]()
         and repeat_node.isa[RepeatNode]()
         and literal_node.isa[LiteralNode]()
@@ -516,7 +516,7 @@ def _is_word_run_literal_suffix[
         return False
     comptime repeat = repeat_node[RepeatNode]
     comptime literal = literal_node[LiteralNode]
-    comptime __guard (
+    comptime guard (
         repeat.minimum > 0
         and repeat.maximum == -1
         and _is_ascii_word_node[nodes, repeat.child]()
@@ -533,7 +533,7 @@ def _word_boundary_inner_index[
     nodes: List[RegexNode], root: RegexNode
 ]() -> Int:
     """Return the expression inside `\b ... \b`, or `-1`."""
-    comptime __guard root.isa[SequenceNode]() else:
+    comptime guard root.isa[SequenceNode]() else:
         return -1
     comptime sequence = root[SequenceNode]
     comptime if sequence.count == 3:
@@ -542,7 +542,7 @@ def _word_boundary_inner_index[
             and _is_word_boundary_node[nodes[sequence.items[2]]]()
         ):
             return sequence.items[1]
-    comptime __guard sequence.count == 4 else:
+    comptime guard sequence.count == 4 else:
         return -1
     comptime if (
         nodes[sequence.items[0]].isa[EmptyNode]()
@@ -574,7 +574,7 @@ def _node_starts_only_with_ascii_word[
             return char_class.kind == CHAR_ASCII_WORD
         case .BracketClass(bracket):
             comptime for value in range(256):
-                comptime __guard _bracket_accepts[bracket](value) else:
+                comptime guard _bracket_accepts[bracket](value) else:
                     continue
                 comptime if not _is_ascii_word(value):
                     return False
@@ -822,11 +822,11 @@ def _is_ascii_digit_bracket[node: RegexNode]() -> Bool:
 def _is_one_or_two_digit_pairs[
     nodes: List[RegexNode], node: RegexNode, pairs: Bool
 ]() -> Bool:
-    comptime __guard node.isa[SequenceNode]() else:
+    comptime guard node.isa[SequenceNode]() else:
         return False
     comptime sequence = node[SequenceNode]
     comptime required = 2 if pairs else 1
-    comptime __guard sequence.count == required + 1 else:
+    comptime guard sequence.count == required + 1 else:
         return False
     comptime for i in range(required):
         comptime if not _is_ascii_digit_bracket[nodes[sequence.items[i]]]():
@@ -834,12 +834,12 @@ def _is_one_or_two_digit_pairs[
     comptime optional = _repeat_child_index[
         nodes[sequence.items[required]], 0, 1
     ]()
-    comptime __guard optional >= 0 else:
+    comptime guard optional >= 0 else:
         return False
     comptime if not pairs:
         return _is_ascii_digit_bracket[nodes[optional]]()
     comptime child = nodes[optional]
-    comptime __guard child.isa[SequenceNode]() else:
+    comptime guard child.isa[SequenceNode]() else:
         return False
     comptime pair = child[SequenceNode]
     comptime if pair.count == 2:
@@ -852,24 +852,24 @@ def _is_one_or_two_digit_pairs[
 
 def _is_numeric_date_search[nodes: List[RegexNode], root: RegexNode]() -> Bool:
     """Recognize `digits{1,2}/digits{1,2}/digits{2,4}` syntax."""
-    comptime __guard root.isa[SequenceNode]() else:
+    comptime guard root.isa[SequenceNode]() else:
         return False
     comptime sequence = root[SequenceNode]
-    comptime __guard sequence.count == 5 else:
+    comptime guard sequence.count == 5 else:
         return False
     comptime first_separator = nodes[sequence.items[1]]
     comptime second_separator = nodes[sequence.items[3]]
-    comptime __guard first_separator.isa[LiteralNode]() else:
+    comptime guard first_separator.isa[LiteralNode]() else:
         return False
-    comptime __guard second_separator.isa[LiteralNode]() else:
+    comptime guard second_separator.isa[LiteralNode]() else:
         return False
     comptime first_literal = first_separator[LiteralNode]
     comptime second_literal = second_separator[LiteralNode]
-    comptime __guard first_literal.value.byte_length() == 1 else:
+    comptime guard first_literal.value.byte_length() == 1 else:
         return False
-    comptime __guard first_literal.value == second_literal.value else:
+    comptime guard first_literal.value == second_literal.value else:
         return False
-    comptime __guard _is_one_or_two_digit_pairs[
+    comptime guard _is_one_or_two_digit_pairs[
         nodes, nodes[sequence.items[0]], False
     ]() else:
         return False

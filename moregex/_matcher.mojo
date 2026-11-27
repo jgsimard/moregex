@@ -64,7 +64,7 @@ def matches_span[regex: Regex](text: StringSpan) -> Bool:
 def matches[regex: Regex](text: String) -> Bool:
     """Return whether text is a full match for a compile-time regex."""
     comptime root = regex.nodes[regex.root]
-    comptime __guard root.isa[LiteralNode]() else:
+    comptime guard root.isa[LiteralNode]() else:
         return _matches_span_impl[regex](text[byte = 0 : text.byte_length()])
     comptime literal = root[LiteralNode]
     comptime literal_length = literal.value.byte_length()

@@ -68,7 +68,7 @@ def _match_simple_prefix_to[
     nodes: List[RegexNode], sequence: SequenceNode, item: Int
 ](text: StringSpan, end: Int, minimum_start: Int) -> Optional[_MatchSpan]:
     """Match a one-byte sequence prefix backwards with repeat giveback."""
-    comptime __guard item >= 0 else:
+    comptime guard item >= 0 else:
         return _MatchSpan(end, end)
     comptime node_index = sequence.items[item]
     comptime node = nodes[node_index]
@@ -172,10 +172,10 @@ def _simple_anchor_is_disjoint[
     nodes: List[RegexNode], sequence: SequenceNode, literal_item: Int
 ]() -> Bool:
     """Prove a greedy prefix repeat cannot consume the anchor's first byte."""
-    comptime __guard literal_item != 0 else:
+    comptime guard literal_item != 0 else:
         return True
     comptime previous = nodes[sequence.items[literal_item - 1]]
-    comptime __guard previous.isa[RepeatNode]() else:
+    comptime guard previous.isa[RepeatNode]() else:
         return True
     comptime repeat = previous[RepeatNode]
     comptime literal = nodes[sequence.items[literal_item]][LiteralNode]

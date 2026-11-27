@@ -188,7 +188,7 @@ def _search_planned[regex: Regex](text: StringSpan) -> Bool:
         # An exact leading literal identifies complete match starts. Avoid
         # keeping an unanchored NFA active at every byte when those starts are
         # sparse; run the ordered automaton only at literal candidates.
-        comptime __guard (
+        comptime guard (
             plan.search_strategy != _SEARCH_START_ANCHORED
             and _has_leading_literal_prefilter[regex]()
         ) else:
