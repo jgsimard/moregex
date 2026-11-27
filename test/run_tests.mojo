@@ -20,6 +20,7 @@ import test.test_sets as test_sets
 import test.test_capture_prefilter as test_capture_prefilter
 import test.test_unicode_runs as test_unicode_runs
 import test.test_trie_tables as test_trie_tables
+import test.test_dfa as test_dfa
 
 
 def main() raises:
@@ -78,4 +79,6 @@ def main() raises:
         tests.run(
             "test/test_trie_tables.mojo", test_trie_tables.run_tests[True]
         )
+    comptime if module_selected["test_dfa"]():
+        tests.run("test/test_dfa.mojo", test_dfa.run_tests[True])
     tests^.finish()

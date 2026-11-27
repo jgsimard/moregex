@@ -1,5 +1,6 @@
 """Compile-time multiple-pattern search preserving IDs and pattern priority."""
 from ._syntax import Regex
+from ._dfa import _count_cached
 from ._ast import LiteralNode
 from ._table import (
     _TableBuild,
@@ -12,6 +13,7 @@ from ._table import (
     _freeze,
     _table_find,
     _table_count,
+    _table_context,
     _NFAInstruction,
 )
 from ._trie import _trie_program, _trie_find, _trie_count
@@ -123,6 +125,7 @@ def _set_build(analysis: _SetAnalysis) -> _TableBuild:
         _pack_filters(prefixes),
         len(program),
         len(prefixes),
+        _table_context(program),
     )
 
 
@@ -133,6 +136,7 @@ def _set_table[built: _TableBuild]() -> _TableProgram:
         _freeze[built.filters](),
         built.state_count,
         built.branch_count,
+        built.context,
     )
 
 
@@ -149,7 +153,7 @@ def _set_count[
                 _trie_program[analysis.literals, analysis.ids](), text
             )
         else:
-            return _table_count[1 if spans else 0](
+            return _count_cached[1 if spans else 0](
                 _set_table[_set_build(analysis)](), text
             )
 

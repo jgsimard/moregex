@@ -1,5 +1,6 @@
 """Prepared dispatch for large compile-time patterns."""
 from ._syntax import Regex
+from ._dfa import _count_cached
 from ._table import (
     _TableResult,
     _TableWorkspace,
@@ -37,7 +38,7 @@ def _large_count[regex: Regex, mode: Int](text: StringSpan) -> Int:
             _trie_program[values, _literal_ids(values)](), text
         )
     else:
-        return _table_count[mode](
+        return _count_cached[mode](
             _table_program[regex, mode == 2](), text, regex.capture_count
         )
 

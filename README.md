@@ -95,6 +95,8 @@ backreferences, and runtime-compiled patterns are unsupported. Source alternatio
 sequences, and capture counts are no longer capped at 64, 32, and 32 respectively.
 Expanded programs have a checked 100 MiB budget. Large expressions use immutable
 compile-time bytecode and reusable heap workspace during matching.
+Eligible counting workloads use a bounded per-call DFA transition cache,
+falling back to the bytecode matcher when the cache fills.
 
 ## Development
 

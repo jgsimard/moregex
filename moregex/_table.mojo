@@ -128,6 +128,17 @@ struct _TableBuild(Copyable):
     var filters: String
     var state_count: Int
     var branch_count: Int
+    var context: Int
+
+
+def _table_context(program: List[_NFAInstruction]) -> Int:
+    var flags = 0
+    for instruction in program:
+        if instruction.kind == _NFA_ASSERT:
+            flags |= 1 << (8 if instruction.arg < 0 else instruction.arg)
+        elif instruction.kind == _NFA_UNICODE_CLASS:
+            flags |= 1 << 9
+    return flags
 
 
 def _append_table_pattern(
@@ -159,6 +170,7 @@ def _build_table(nodes: List[RegexNode], root: Int) -> _TableBuild:
         _pack_filters(prefixes),
         len(program),
         len(prefixes),
+        _table_context(program),
     )
 
 
@@ -169,6 +181,7 @@ struct _TableProgram(ImplicitlyCopyable):
     var filters: StaticString
     var state_count: Int
     var branch_count: Int
+    var context: Int
 
 
 def _table_program[regex: Regex, captures: Bool = False]() -> _TableProgram:
@@ -181,6 +194,7 @@ def _table_program[regex: Regex, captures: Bool = False]() -> _TableProgram:
         _freeze[built.filters](),
         built.state_count,
         built.branch_count,
+        built.context,
     )
 
 
