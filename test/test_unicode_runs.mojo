@@ -5,6 +5,50 @@ from moregex import Regex, count, count_span, count_spans
 from moregex._execute import _count_impl, _count_planned
 from moregex._large import _large_count
 from moregex._unicode_runs import _unicode_run_plan
+from moregex._unicode_predicates import _unicode_accepts
+from moregex._unicode_properties import (
+    _UNICODE_LETTER,
+    _UNICODE_DIGIT,
+    _UNICODE_SPACE,
+    _UNICODE_WORD,
+    _property_hex,
+    _unicode_property_flags,
+)
+
+
+def check_property_lookup[
+    intervals: StaticString, bit: Int, positive: Int, negative: Int
+]() raises:
+    # Walk the original intervals independently of the generated page index.
+    # Decode endpoints only when crossing a range, keeping this exhaustive
+    # check linear over the Unicode space.
+    var offset = 0
+    var low = _property_hex(intervals, 0)
+    var high = _property_hex(intervals, 6)
+    for scalar in range(0x110000):
+        if scalar > high:
+            offset += 12
+            if offset < intervals.byte_length():
+                low = _property_hex(intervals, offset)
+                high = _property_hex(intervals, offset + 6)
+            else:
+                low = 0x110000
+                high = 0x110000
+        var expected = low <= scalar <= high
+        assert_equal(_unicode_property_flags(scalar) & bit != 0, expected)
+        assert_equal(_unicode_accepts(positive, scalar), expected)
+        assert_equal(_unicode_accepts(negative, scalar), not expected)
+
+
+def test_paged_properties_exhaustive() raises:
+    check_property_lookup[_UNICODE_LETTER, 1, 16, 17]()
+    check_property_lookup[_UNICODE_DIGIT, 2, 11, 14]()
+    check_property_lookup[_UNICODE_SPACE, 4, 12, 15]()
+    check_property_lookup[_UNICODE_WORD, 8, 10, 13]()
+    assert_equal(_unicode_property_flags(-1), 0)
+    assert_equal(_unicode_property_flags(0x110000), 0)
+    assert_false(_unicode_accepts(13, -1))
+    assert_true(_unicode_accepts(13, 0x110000))
 
 
 def check_run[regex: Regex](text: StringSpan) raises:

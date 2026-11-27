@@ -12,6 +12,53 @@ HASHES = {
     'PropList.txt': '53d614508e2a0b2305a8aa21cd60d993de9326cdf65993660dfcce4503548583',
 }
 
+
+def property_pages(sets):
+    # Each scalar gets four membership bits. Share equal 256-scalar pages
+    # across the entire Unicode space, including the all-zero page.
+    names = ('LETTER', 'DIGIT', 'SPACE', 'WORD')
+    flags = bytearray(0x110000)
+    for bit, name in enumerate(names):
+        for scalar in sets[name]:
+            flags[scalar] |= 1 << bit
+    pages = []
+    page_ids = {}
+    index = []
+    for start in range(0, len(flags), 256):
+        page = bytes(flags[start:start + 256])
+        if page not in page_ids:
+            page_ids[page] = len(pages)
+            pages.append(page)
+        index.append(page_ids[page])
+    assert len(pages) <= 256, 'Unicode property page index needs a wider encoding'
+    # A..P encodes a nibble as a single valid UTF-8 byte. Static strings then
+    # need neither runtime decoding of hex numbers nor runtime allocation.
+    encoded_index = ''.join(chr(65 + (page >> 4)) + chr(65 + (page & 15))
+                            for page in index)
+    encoded_pages = ''.join(chr(65 + flag) for page in pages for flag in page)
+    lines = ['# Shared paged membership flags: LETTER=1, DIGIT=2, SPACE=4, WORD=8.']
+    for bit, name in enumerate(names):
+        lines.append(f'comptime _UNICODE_FLAG_{name} = {1 << bit}')
+    lines.append('')
+    for name, encoded in (('INDEX', encoded_index), ('PAGES', encoded_pages)):
+        lines.append(f'comptime _UNICODE_PROPERTY_{name} = StaticString(')
+        lines += ['    "' + encoded[i:i + 96] + '"'
+                  for i in range(0, len(encoded), 96)]
+        lines += [')', '']
+    lines += ['''
+@inline(.always)
+def _unicode_property_flags(scalar: Int) -> Int:
+    if scalar < 0 or scalar > 0x10FFFF:
+        return 0
+    var offset = (scalar >> 8) * 2
+    var page = (
+        (Int(_UNICODE_PROPERTY_INDEX.as_bytes()[offset]) - 65) << 4
+    ) | (Int(_UNICODE_PROPERTY_INDEX.as_bytes()[offset + 1]) - 65)
+    return Int(_UNICODE_PROPERTY_PAGES.as_bytes()[(page << 8) + (scalar & 255)]) - 65
+''']
+    return lines
+
+
 def generate():
     sources = {}
     for name, digest in HASHES.items():
@@ -68,6 +115,7 @@ def generate():
         lines += [f'comptime _UNICODE_{name} = StaticString(']
         lines += ['    "'+encoded[i:i+96]+'"' for i in range(0,len(encoded),96)]
         lines += [')','']
+    lines += property_pages(sets)
     lines += ['''
 def _property_hex(data: StaticString, offset: Int) -> Int:
     var value = 0

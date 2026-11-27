@@ -76,3 +76,23 @@ class DifferentialTests(unittest.TestCase):
             encoded = ''.join(re.findall(r'"([0-9A-F]+)"', section))
             actual = [(int(encoded[i:i+6], 16), int(encoded[i+6:i+12], 16)) for i in range(0, len(encoded), 12)]
             self.assertEqual(actual, expected[name], name)
+
+        # Check every generated page against the pinned Rust properties too.
+        def encoded_table(name):
+            section = re.search(rf'_UNICODE_PROPERTY_{name} = StaticString\((.*?)\)', source, re.S)[1]
+            return ''.join(re.findall(r'"([A-P]+)"', section))
+
+        index = encoded_table('INDEX')
+        pages = bytes(ord(value) - 65 for value in encoded_table('PAGES'))
+        self.assertEqual(len(index), 0x110000 // 256 * 2)
+        self.assertEqual(len(pages) % 256, 0)
+        actual = bytearray()
+        for offset in range(0, len(index), 2):
+            page = ((ord(index[offset]) - 65) << 4) | (ord(index[offset + 1]) - 65)
+            actual.extend(pages[page * 256:(page + 1) * 256])
+        reference = bytearray(0x110000)
+        for bit, name in enumerate(('LETTER', 'DIGIT', 'SPACE', 'WORD')):
+            for low, high in expected[name]:
+                for scalar in range(low, high + 1):
+                    reference[scalar] |= 1 << bit
+        self.assertEqual(actual, reference)

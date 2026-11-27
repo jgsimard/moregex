@@ -1,10 +1,10 @@
 """Unicode scalar decoding, required properties and word assertions."""
 from ._unicode_properties import (
-    _UNICODE_WORD,
-    _UNICODE_DIGIT,
-    _UNICODE_SPACE,
-    _UNICODE_LETTER,
-    _property_contains,
+    _UNICODE_FLAG_WORD,
+    _UNICODE_FLAG_DIGIT,
+    _UNICODE_FLAG_SPACE,
+    _UNICODE_FLAG_LETTER,
+    _unicode_property_flags,
 )
 
 comptime CHAR_UNICODE_WORD = 10
@@ -43,6 +43,7 @@ def _scalar_at(text: StringSpan, position: Int) -> Int:
     return scalar
 
 
+@inline(.always)
 def _unicode_accepts(kind: Int, scalar: Int) -> Bool:
     if scalar < 0:
         return False
@@ -64,16 +65,17 @@ def _unicode_accepts(kind: Int, scalar: Int) -> Bool:
         if kind == CHAR_UNICODE_NON_SPACE:
             return not space
         return letter if kind == CHAR_UNICODE_LETTER else not letter
+    var flags = _unicode_property_flags(scalar)
     if kind == CHAR_UNICODE_WORD or kind == CHAR_UNICODE_NON_WORD:
-        var member = _property_contains(_UNICODE_WORD, scalar)
+        var member = flags & _UNICODE_FLAG_WORD != 0
         return member if kind == CHAR_UNICODE_WORD else not member
     if kind == CHAR_UNICODE_DIGIT or kind == CHAR_UNICODE_NON_DIGIT:
-        var member = _property_contains(_UNICODE_DIGIT, scalar)
+        var member = flags & _UNICODE_FLAG_DIGIT != 0
         return member if kind == CHAR_UNICODE_DIGIT else not member
     if kind == CHAR_UNICODE_SPACE or kind == CHAR_UNICODE_NON_SPACE:
-        var member = _property_contains(_UNICODE_SPACE, scalar)
+        var member = flags & _UNICODE_FLAG_SPACE != 0
         return member if kind == CHAR_UNICODE_SPACE else not member
-    var member = _property_contains(_UNICODE_LETTER, scalar)
+    var member = flags & _UNICODE_FLAG_LETTER != 0
     return member if kind == CHAR_UNICODE_LETTER else not member
 
 
