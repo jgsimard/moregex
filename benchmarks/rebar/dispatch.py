@@ -1,4 +1,4 @@
-"""Dispatch original KLV input to a cached native Mojo specialization.
+"""Dispatch original KLV input to a cached native Mojo group binary.
 
 This process only routes requests. Each native binary owns its timer and emits
 rebar samples; Python, dispatch, and subprocess startup are never measured.

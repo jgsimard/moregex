@@ -50,12 +50,13 @@ live under the ignored `build/` directory. The upstream Cargo lockfiles pin the
 harness and official Rust runner dependencies (Rust regex 1.12.4); `pixi.lock`
 pins Mojo. Setup is safe to rerun after an interrupted download.
 
-Each specialization has a cached native binary, keyed by library and runner
-sources, the ordered pattern list, flags, model, and compiler version. Compiling
-specializations independently bounds Mojo's compile-time interpreter memory.
-`bench` builds the selected specializations for one group, measures that group,
-and prints its results before starting the next. Dataset fidelity is verified
-on every run. `bench-check` prepares every matching specialization.
+Each curated group has one cached native binary containing all its matching
+cases, keyed by library and runner sources, ordered pattern lists, flags,
+models, and compiler version. This shares compiler startup and common work
+across the group's cases. `bench` builds one group, measures the selected cases,
+and prints its results before starting the next. Filtering to a case still
+builds its complete group, so later runs of that group reuse the same binary.
+Dataset fidelity is verified on every run. `bench-check` prepares all 14 groups.
 
 A Python dispatcher routes each unchanged KLV request to its prepared native
 binary. Dispatch and process startup occur outside the native matching timer.
@@ -74,9 +75,9 @@ pixi run -e dev bench -M compile
 
 The timeout is 60 seconds per engine/case. A single search may exceed the
 50 ms measurement budget; that budget controls repetition, not the duration of
-one call. Override `--timeout` to change this limit. In the current engine,
-the original full AWS-key capture search can take more than 10 seconds for a
-single call, so it can dominate total runtime even with short sampling budgets.
+one call. Override `--timeout` to change this limit. Capture searches use
+compile-time required-literal filters to reject impossible inputs and lines
+before running the original capture matcher.
 
 Comparable workloads do not guarantee identical timings to published results:
 hardware, compiler and engine versions, and sampling settings also matter.
