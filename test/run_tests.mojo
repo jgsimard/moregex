@@ -21,6 +21,7 @@ import test.test_capture_prefilter as test_capture_prefilter
 import test.test_unicode_runs as test_unicode_runs
 import test.test_trie_tables as test_trie_tables
 import test.test_dfa as test_dfa
+import test.test_literal_filter as test_literal_filter
 
 
 def main() raises:
@@ -81,4 +82,8 @@ def main() raises:
         )
     comptime if module_selected["test_dfa"]():
         tests.run("test/test_dfa.mojo", test_dfa.run_tests[True])
+    comptime if module_selected["test_literal_filter"]():
+        tests.run(
+            "test/test_literal_filter.mojo", test_literal_filter.run_tests[True]
+        )
     tests^.finish()

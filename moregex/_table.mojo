@@ -7,6 +7,8 @@ The interpreter is shared across patterns; it never compiles runtime regexes.
 from std.builtin.rebind import rebind
 from std.collections.string.string_span import get_static_string
 from std.bit import count_trailing_zeros
+from std.memory import pack_bits
+from ._simd import CLASS_SIMD_WIDTH
 from std.utils import StaticTuple
 from ._ast import RegexNode, OrNode
 from ._syntax import Regex
@@ -29,6 +31,7 @@ from ._nfa_program import (
 from ._common import _runtime_class_accepts
 from ._unicode_predicates import _unicode_accepts, _scalar_at
 from ._prefix import _prefix_byte_masks
+from ._literal_filter_plan import _LiteralFilterPlan, _append_literal_branches
 from ._result import _MatchSpan
 
 comptime _RECORD_BYTES = 53
@@ -129,6 +132,7 @@ struct _TableBuild(Copyable):
     var state_count: Int
     var branch_count: Int
     var context: Int
+    var literal_filter: _LiteralFilterPlan
 
 
 def _table_context(program: List[_NFAInstruction]) -> Int:
@@ -164,6 +168,9 @@ def _build_table(nodes: List[RegexNode], root: Int) -> _TableBuild:
     var starts = String()
     var prefixes = List[List[StaticTuple[UInt64, 4]]]()
     _append_table_pattern(nodes, root, 0, program, starts, prefixes)
+    var literal_filter = _LiteralFilterPlan()
+    if len(prefixes) >= 16:
+        _append_literal_branches(nodes, root, literal_filter)
     return _TableBuild(
         _pack_code(program),
         starts,
@@ -171,6 +178,7 @@ def _build_table(nodes: List[RegexNode], root: Int) -> _TableBuild:
         len(program),
         len(prefixes),
         _table_context(program),
+        literal_filter^,
     )
 
 
@@ -188,6 +196,10 @@ def _table_program[regex: Regex, captures: Bool = False]() -> _TableProgram:
     comptime built = _build_table(
         regex.nodes, regex.capture_root if captures else regex.root
     )
+    return _table_from[built]()
+
+
+def _table_from[built: _TableBuild]() -> _TableProgram:
     return _TableProgram(
         _freeze[built.code](),
         _freeze[built.starts](),
@@ -352,7 +364,7 @@ def _filter_word(
 
 @no_inline
 def _table_find[
-    mode: Int
+    mode: Int, filtered: Bool = False
 ](
     program: _TableProgram,
     text: StringSpan,
@@ -360,6 +372,12 @@ def _table_find[
     mut work: _TableWorkspace,
     anchored: Bool = False,
     strict_end: Bool = False,
+    candidates: List[UInt64] = List[UInt64](),
+    present: List[UInt64] = List[UInt64](),
+    fallback: List[UInt64] = List[UInt64](),
+    has_fallback: Bool = False,
+    fallback_low: Int = 0,
+    fallback_high: Int = 255,
 ) -> Optional[_TableResult]:
     if search_start > text.byte_length():
         return None
@@ -371,6 +389,21 @@ def _table_find[
     var candidate_pattern = -1
     var words = (program.branch_count + 55) // 56
     while True:
+        comptime if filtered:
+            if count == 0 and candidate_start < 0:
+                var next_position = _next_filtered_candidate(
+                    text,
+                    candidates,
+                    position,
+                    has_fallback,
+                    fallback_low,
+                    fallback_high,
+                )
+                if next_position < 0:
+                    return None
+                if next_position != position:
+                    work.generation += 1
+                position = next_position
         # Existing threads precede newly seeded starts. Filters are necessary
         # predicates only; the ordered bytecode always verifies every match.
         if candidate_start < 0 and (not anchored or position == search_start):
@@ -379,11 +412,24 @@ def _table_find[
                 if position + i < text.byte_length():
                     values[i] = Int(text.as_bytes()[position + i])
             for word in range(words):
+                var allowed = ~UInt64(0)
+                comptime if filtered:
+                    allowed = present[word]
+                    if (
+                        candidates[position // 64]
+                        & (UInt64(1) << UInt64(position % 64))
+                        == 0
+                    ):
+                        allowed &= fallback[word]
+                    if allowed == 0:
+                        continue
                 var pending = (
                     _filter_word(program, values[0], 0, word, words)
                     & _filter_word(program, values[1], 1, word, words)
                     & _filter_word(program, values[2], 2, word, words)
                 )
+                comptime if filtered:
+                    pending &= allowed
                 while pending != 0:
                     var bit = Int(count_trailing_zeros(pending))
                     pending &= pending - 1
@@ -459,18 +505,56 @@ def _table_find[
 
 @no_inline
 def _table_count[
-    mode: Int
-](program: _TableProgram, text: StringSpan, captures: Int = 0) -> Int:
+    mode: Int, filtered: Bool = False
+](
+    program: _TableProgram,
+    text: StringSpan,
+    captures: Int = 0,
+    candidates: List[UInt64] = List[UInt64](),
+    present: List[UInt64] = List[UInt64](),
+    fallback: List[UInt64] = List[UInt64](),
+    has_fallback: Bool = False,
+) -> Int:
     var work = _TableWorkspace(
         program.state_count, (captures + 63) // 64 if mode == 2 else 0
     )
     var offset = 0
     var total = 0
     var last_end = -1
+    var fallback_low = 255
+    var fallback_high = 0
+    comptime if filtered:
+        if has_fallback:
+            var words = (program.branch_count + 55) // 56
+            for value in range(256):
+                var accepts = False
+                for word in range(words):
+                    accepts = (
+                        accepts
+                        or (
+                            _filter_word(program, value, 0, word, words)
+                            & fallback[word]
+                        )
+                        != 0
+                    )
+                if accepts:
+                    fallback_low = min(fallback_low, value)
+                    fallback_high = max(fallback_high, value)
     while offset <= text.byte_length():
         work.generation += 1
-        var result = _table_find[1 if mode == 2 else 0](
-            program, text, offset, work
+        var result = _table_find[1 if mode == 2 else 0, filtered](
+            program,
+            text,
+            offset,
+            work,
+            False,
+            False,
+            candidates,
+            present,
+            fallback,
+            has_fallback,
+            fallback_low,
+            fallback_high,
         )
         if not result:
             break
@@ -492,3 +576,66 @@ def _table_count[
         last_end = found.span.end
         offset = found.span.end if length > 0 else found.span.end + 1
     return total
+
+
+@inline(.always)
+def _next_literal_candidate(
+    bits: List[UInt64], position: Int, length: Int
+) -> Int:
+    if position > length:
+        return -1
+    var word = position // 64
+    var pending = bits[word] & (~UInt64(0) << UInt64(position % 64))
+    while pending == 0:
+        word += 1
+        if word == len(bits):
+            return -1
+        pending = bits[word]
+    var found = word * 64 + Int(count_trailing_zeros(pending))
+    return found if found <= length else -1
+
+
+@inline(.always)
+def _next_filtered_candidate(
+    text: StringSpan,
+    bits: List[UInt64],
+    start: Int,
+    has_fallback: Bool,
+    low: Int,
+    high: Int,
+) -> Int:
+    if not has_fallback:
+        return _next_literal_candidate(bits, start, text.byte_length())
+    var position = start
+    # Advance both candidate sources together. Looking arbitrarily far ahead
+    # in the bitmap for every early fallback hit would repeatedly rescan gaps.
+    while position <= text.byte_length():
+        var word = position // 64
+        var pending = bits[word] & (~UInt64(0) << UInt64(position % 64))
+        var anchor = (
+            word * 64 + Int(count_trailing_zeros(pending)) if pending
+            != 0 else -1
+        )
+        var limit = min(text.byte_length(), (word + 1) * 64)
+        if anchor >= 0:
+            limit = min(limit, anchor)
+        while position + CLASS_SIMD_WIDTH <= limit:
+            var values = text.unsafe_ptr().unsafe_load[
+                width=CLASS_SIMD_WIDTH, alignment=1
+            ](position)
+            var matching = pack_bits(
+                values.ge(UInt8(low)) & values.le(UInt8(high))
+            )
+            if matching != 0:
+                return position + Int(count_trailing_zeros(matching))
+            position += CLASS_SIMD_WIDTH
+        while position < limit:
+            var value = Int(text.as_bytes()[position])
+            if low <= value <= high:
+                return position
+            position += 1
+        if anchor >= 0 and anchor <= text.byte_length():
+            return anchor
+        if limit == text.byte_length():
+            return -1
+    return -1

@@ -1,6 +1,8 @@
 """Compile-time multiple-pattern search preserving IDs and pattern priority."""
 from ._syntax import Regex
 from ._dfa import _count_cached
+from ._literal_filter import _count_filtered
+from ._literal_filter_plan import _LiteralFilterPlan, _append_literal_branches
 from ._ast import LiteralNode
 from ._table import (
     _TableBuild,
@@ -119,6 +121,10 @@ def _set_build(analysis: _SetAnalysis) -> _TableBuild:
         _append_table_pattern(
             regex.nodes, regex.root, i, program, starts, prefixes
         )
+    var literal_filter = _LiteralFilterPlan()
+    if len(prefixes) >= 16:
+        for regex in analysis.regexes:
+            _append_literal_branches(regex.nodes, regex.root, literal_filter)
     return _TableBuild(
         _pack_code(program),
         starts,
@@ -126,6 +132,7 @@ def _set_build(analysis: _SetAnalysis) -> _TableBuild:
         len(program),
         len(prefixes),
         _table_context(program),
+        literal_filter^,
     )
 
 
@@ -153,8 +160,9 @@ def _set_count[
                 _trie_program[analysis.literals, analysis.ids](), text
             )
         else:
-            return _count_cached[1 if spans else 0](
-                _set_table[_set_build(analysis)](), text
+            comptime built = _set_build(analysis)
+            return _count_filtered[1 if spans else 0, built.literal_filter](
+                _set_table[built](), text
             )
 
 

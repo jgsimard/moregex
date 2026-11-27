@@ -1,12 +1,15 @@
 """Prepared dispatch for large compile-time patterns."""
 from ._syntax import Regex
 from ._dfa import _count_cached
+from ._literal_filter import _count_filtered
 from ._table import (
     _TableResult,
     _TableWorkspace,
     _table_program,
     _table_find,
     _table_count,
+    _build_table,
+    _table_from,
 )
 from ._trie import (
     _literal_tree,
@@ -38,8 +41,13 @@ def _large_count[regex: Regex, mode: Int](text: StringSpan) -> Int:
             _trie_program[values, _literal_ids(values)](), text
         )
     else:
-        return _count_cached[mode](
-            _table_program[regex, mode == 2](), text, regex.capture_count
+        comptime guard mode != 2 else:
+            return _count_cached[mode](
+                _table_program[regex, True](), text, regex.capture_count
+            )
+        comptime built = _build_table(regex.nodes, regex.root)
+        return _count_filtered[mode, built.literal_filter](
+            _table_from[built](), text
         )
 
 
