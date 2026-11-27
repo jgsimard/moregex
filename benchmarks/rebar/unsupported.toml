@@ -1,0 +1,126 @@
+# Unsupported engine/case pairs retain the original benchmark semantics.
+
+[[unsupported]]
+name = "curated/03-date/ascii"
+engine = "moregex"
+reason = "The original date pattern has 35 capture groups, exceeding moregex's limit of 32."
+
+[[unsupported]]
+name = "curated/03-date/unicode"
+engine = "moregex"
+reason = "The original date pattern has 35 capture groups, exceeding moregex's limit of 32."
+
+[[unsupported]]
+name = "curated/03-date/compile-ascii"
+engine = "moregex"
+reason = "moregex specializes patterns at Mojo compile time and has no runtime regex-compilation API."
+
+[[unsupported]]
+name = "curated/03-date/compile-unicode"
+engine = "moregex"
+reason = "moregex specializes patterns at Mojo compile time and has no runtime regex-compilation API."
+
+[[unsupported]]
+name = "curated/04-ruff-noqa/compile-real"
+engine = "moregex"
+reason = "moregex specializes patterns at Mojo compile time and has no runtime regex-compilation API."
+
+[[unsupported]]
+name = "curated/05-lexer-veryl/single"
+engine = "moregex"
+reason = "The original lexer pattern has 88 capture groups, exceeding moregex's limit of 32."
+
+[[unsupported]]
+name = "curated/05-lexer-veryl/compile-single"
+engine = "moregex"
+reason = "moregex specializes patterns at Mojo compile time and has no runtime regex-compilation API."
+
+[[unsupported]]
+name = "curated/05-lexer-veryl/multi"
+engine = "moregex"
+reason = "moregex has no multiple-pattern search API; combining patterns would change this benchmark."
+
+[[unsupported]]
+name = "curated/07-unicode-character-data/compile"
+engine = "moregex"
+reason = "moregex specializes patterns at Mojo compile time and has no runtime regex-compilation API."
+
+[[unsupported]]
+name = "curated/08-words/all-russian"
+engine = "moregex"
+reason = "moregex has ASCII classes and word boundaries; this case requires Unicode classes and boundaries."
+
+[[unsupported]]
+name = "curated/08-words/long-russian"
+engine = "moregex"
+reason = "moregex has ASCII classes and word boundaries; this case requires Unicode classes and boundaries."
+
+[[unsupported]]
+name = "curated/09-aws-keys/compile-full"
+engine = "moregex"
+reason = "moregex specializes patterns at Mojo compile time and has no runtime regex-compilation API."
+
+[[unsupported]]
+name = "curated/09-aws-keys/compile-quick"
+engine = "moregex"
+reason = "moregex specializes patterns at Mojo compile time and has no runtime regex-compilation API."
+
+[[unsupported]]
+name = "curated/10-bounded-repeat/letters-ru"
+engine = "moregex"
+reason = "moregex has ASCII classes and word boundaries; this case requires Unicode classes and boundaries."
+
+[[unsupported]]
+name = "curated/10-bounded-repeat/compile-context"
+engine = "moregex"
+reason = "moregex specializes patterns at Mojo compile time and has no runtime regex-compilation API."
+
+[[unsupported]]
+name = "curated/10-bounded-repeat/compile-capitals"
+engine = "moregex"
+reason = "moregex specializes patterns at Mojo compile time and has no runtime regex-compilation API."
+
+[[unsupported]]
+name = "curated/11-unstructured-to-json/compile"
+engine = "moregex"
+reason = "moregex specializes patterns at Mojo compile time and has no runtime regex-compilation API."
+
+[[unsupported]]
+name = "curated/12-dictionary/single"
+engine = "moregex"
+reason = "The original dictionary pattern has 2663 alternation branches, exceeding moregex's limit of 64."
+
+[[unsupported]]
+name = "curated/12-dictionary/multi"
+engine = "moregex"
+reason = "moregex has no multiple-pattern search API; combining patterns would change this benchmark."
+
+[[unsupported]]
+name = "curated/12-dictionary/compile-single"
+engine = "moregex"
+reason = "moregex specializes patterns at Mojo compile time and has no runtime regex-compilation API."
+
+[[unsupported]]
+name = "curated/12-dictionary/compile-multi"
+engine = "moregex"
+reason = "moregex specializes patterns at Mojo compile time and has no runtime regex-compilation API."
+
+[[unsupported]]
+name = "curated/13-noseyparker/single"
+engine = "moregex"
+reason = "The original combined Nosey Parker pattern exceeds moregex's limits of 32 capture groups and 64 alternation branches."
+
+[[unsupported]]
+name = "curated/13-noseyparker/multi"
+engine = "moregex"
+reason = "moregex has no multiple-pattern search API; combining patterns would change this benchmark."
+
+[[unsupported]]
+name = "curated/13-noseyparker/compile-single"
+engine = "moregex"
+reason = "moregex specializes patterns at Mojo compile time and has no runtime regex-compilation API."
+
+[[unsupported]]
+name = "curated/13-noseyparker/compile-multi"
+engine = "moregex"
+reason = "moregex specializes patterns at Mojo compile time and has no runtime regex-compilation API."

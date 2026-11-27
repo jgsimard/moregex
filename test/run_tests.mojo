@@ -14,6 +14,7 @@ import test.test_public_api as test_public_api
 import test.test_result_foundations as test_result_foundations
 import test.test_simd_equivalence as test_simd_equivalence
 import test.test_syntax as test_syntax
+import test.test_unicode as test_unicode
 
 
 def main() raises:
@@ -53,4 +54,6 @@ def main() raises:
         )
     comptime if module_selected["test_syntax"]():
         tests.run("test/test_syntax.mojo", test_syntax.run_tests[True])
+    comptime if module_selected["test_unicode"]():
+        tests.run("test/test_unicode.mojo", test_unicode.run_tests[True])
     tests^.finish()

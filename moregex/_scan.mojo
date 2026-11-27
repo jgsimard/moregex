@@ -15,6 +15,7 @@ from ._common import (
 from ._ast_matcher import _match_node
 from ._nfa import _nfa_search_from
 from ._plan import _execution_plan
+from ._prefix import _prefix_mask, _prefix_prefilter
 from ._syntax import Regex
 
 from ._byte_scan import _contains_one_byte_node
@@ -26,6 +27,7 @@ def _scan_generic[
 ](text: StringSpan) -> Int:
     """Run the shared filtered candidate scan for search and aggregation."""
     comptime plan = _execution_plan[regex]()
+    comptime prefix = _prefix_prefilter(regex.nodes, regex.root)
     comptime if plan.required_literal_index >= 0:
         comptime literal = regex.nodes[plan.required_literal_index]
         comptime if (
@@ -63,18 +65,23 @@ def _scan_generic[
     var total = 0
     var next_start = 0
     var end = text.byte_length() - plan.minimum_width + 1
-    comptime if plan.selective_start:
+    comptime if plan.selective_start or prefix.count > 0:
 
         @inline(.always)
         def scan[
             width: Int
         ](block_start: Int) {imm text, mut total, mut next_start} -> Bool:
-            var values = text.unsafe_ptr().unsafe_load[
-                width=width, alignment=1
-            ](block_start)
-            var pending = pack_bits(
-                _node_start_mask[regex.nodes, regex.root, width](values)
-            )
+            var candidates: SIMD[.bool, width]
+            comptime if prefix.count > 0:
+                candidates = _prefix_mask[prefix, width](text, block_start)
+            else:
+                var values = text.unsafe_ptr().unsafe_load[
+                    width=width, alignment=1
+                ](block_start)
+                candidates = _node_start_mask[regex.nodes, regex.root, width](
+                    values
+                )
+            var pending = pack_bits(candidates)
             while pending != 0:
                 var lane = Int(count_trailing_zeros(pending))
                 pending &= pending - 1

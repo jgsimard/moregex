@@ -1,0 +1,25 @@
+[[engine]]
+name = "moregex"
+cwd = "../.."
+[engine.version]
+bin = "./build/rebar/moregex-runner"
+args = ["--version"]
+[engine.run]
+bin = "./build/rebar/moregex-runner"
+[[engine.build]]
+bin = "python3"
+args = ["benchmarks/rebar/manage.py", "build-moregex"]
+
+# Reuse upstream's runner, including its byte-oriented count model and timer.
+[[engine]]
+name = "rust/regex"
+cwd = "../../build/rebar-upstream/engines/rust/regex"
+[engine.version]
+bin = "./target/release/main"
+args = ["--version"]
+[engine.run]
+bin = "./target/release/main"
+[[engine.build]]
+bin = "python3"
+cwd = "../.."
+args = ["benchmarks/rebar/manage.py", "build-rust"]

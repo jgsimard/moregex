@@ -37,6 +37,13 @@ from ._ast import (
 )
 
 from ._normalization import _append_range, _normalize_regex_ast
+from ._unicode_casefold import _fold_row
+from ._unicode_classes import (
+    _close_unicode_ranges,
+    _complement_unicode_ranges,
+    _fold_literal_ranges,
+    _lower_unicode_class,
+)
 
 
 @inline(.always)
@@ -90,6 +97,27 @@ def _append_class_kind_ranges(
         _append_range(lows, highs, ord("\n") + 1, ord("\r") - 1)
         _append_range(lows, highs, ord("\r") + 1, ord(" ") - 1)
         _append_range(lows, highs, ord(" ") + 1, 255)
+
+
+def _unicode_shorthand_ranges(
+    mut lows: List[Int], mut highs: List[Int], kind: Int, folded: Bool
+):
+    var positive = kind
+    if kind == CHAR_ASCII_NON_WORD:
+        positive = CHAR_ASCII_WORD
+    elif kind == CHAR_ASCII_NON_DIGIT:
+        positive = CHAR_ASCII_DIGIT
+    elif kind == CHAR_ASCII_NON_WHITESPACE:
+        positive = CHAR_ASCII_WHITESPACE
+    var class_lows = List[Int]()
+    var class_highs = List[Int]()
+    _append_class_kind_ranges(class_lows, class_highs, positive)
+    if folded:
+        _close_unicode_ranges(class_lows, class_highs)
+    if positive != kind:
+        _complement_unicode_ranges(class_lows, class_highs)
+    for index in range(len(class_lows)):
+        _append_range(lows, highs, class_lows[index], class_highs[index])
 
 
 @fieldwise_init
@@ -209,6 +237,11 @@ struct _Parser(Movable):
         return ord("a") <= folded <= ord("z")
 
     def add_literal(mut self, ch: String) raises -> Int:
+        if self.unicode and self.case_insensitive and _fold_row(ord(ch)) >= 0:
+            var lows = List[Int]()
+            var highs = List[Int]()
+            _fold_literal_ranges(ord(ch), lows, highs)
+            return _lower_unicode_class(self.nodes, lows, highs)
         if self.case_insensitive and self.is_ascii_letter(ord(ch)):
             var value = ord(ch) | 0x20
             var lows = StaticTuple[Int, MAX_CLASS_RANGES]()
@@ -402,6 +435,8 @@ struct _Parser(Movable):
 
         var lows = List[Int]()
         var highs = List[Int]()
+        var source_lows = List[Int]()
+        var source_highs = List[Int]()
         while self.peek_byte() != ord("]"):
             if self.peek_byte() < 0:
                 raise Error("expected closing bracket")
@@ -414,7 +449,15 @@ struct _Parser(Movable):
                 var escaped = ord(self.advance_codepoint())
                 var class_kind = _escaped_class_kind(escaped)
                 if class_kind >= 0:
-                    _append_class_kind_ranges(lows, highs, class_kind)
+                    if self.unicode:
+                        _append_class_kind_ranges(
+                            source_lows, source_highs, class_kind
+                        )
+                        _unicode_shorthand_ranges(
+                            lows, highs, class_kind, self.case_insensitive
+                        )
+                    else:
+                        _append_class_kind_ranges(lows, highs, class_kind)
                     continue
                 low = self.parse_escaped_byte(escaped)
             else:
@@ -445,8 +488,20 @@ struct _Parser(Movable):
                     high = ord(last)
                 if low > high:
                     raise Error("descending bracket range")
-            _append_range(lows, highs, low, high)
-            if self.case_insensitive:
+            if self.unicode:
+                _append_range(source_lows, source_highs, low, high)
+            if self.unicode and self.case_insensitive:
+                var term_lows = List[Int]()
+                var term_highs = List[Int]()
+                _append_range(term_lows, term_highs, low, high)
+                _close_unicode_ranges(term_lows, term_highs)
+                for index in range(len(term_lows)):
+                    _append_range(
+                        lows, highs, term_lows[index], term_highs[index]
+                    )
+            else:
+                _append_range(lows, highs, low, high)
+            if self.case_insensitive and not self.unicode:
                 var upper_low = max(low, ord("A"))
                 var upper_high = min(high, ord("Z"))
                 if upper_low <= upper_high:
@@ -469,9 +524,14 @@ struct _Parser(Movable):
         if len(lows) == 0:
             raise Error("empty bracket class")
         _ = self.advance_byte()
-        if len(lows) > MAX_CLASS_RANGES:
+        if (len(source_lows) if self.unicode else len(lows)) > MAX_CLASS_RANGES:
             raise Error("too many bracket class ranges")
-
+        if self.unicode:
+            # Every term is already fold-closed, including negative shorthand
+            # terms. Union preserves closure; only outer negation remains.
+            if negated:
+                _complement_unicode_ranges(lows, highs)
+            return _lower_unicode_class(self.nodes, lows, highs)
         var static_lows = StaticTuple[Int, MAX_CLASS_RANGES]()
         var static_highs = StaticTuple[Int, MAX_CLASS_RANGES]()
         for i in range(len(lows)):
@@ -536,6 +596,13 @@ struct _Parser(Movable):
             var escaped = self.advance_codepoint()
             var class_kind = _escaped_class_kind(ord(escaped))
             if class_kind >= 0:
+                if self.unicode:
+                    var lows = List[Int]()
+                    var highs = List[Int]()
+                    _unicode_shorthand_ranges(
+                        lows, highs, class_kind, self.case_insensitive
+                    )
+                    return _lower_unicode_class(self.nodes, lows, highs)
                 return self.add(RegexNode.CharClass(CharClassNode(class_kind)))
             if escaped == "b":
                 return self.add(
@@ -563,7 +630,10 @@ struct _Parser(Movable):
         ):
             raise Error("expected a literal, group, wildcard, or class")
 
-        if self.case_insensitive and self.is_ascii_letter(first):
+        if self.case_insensitive and (
+            self.is_ascii_letter(first)
+            or (self.unicode and _fold_row(ord(self.peek_codepoint())) >= 0)
+        ):
             return self.add_literal(String(self.advance_codepoint()))
 
         # Coalesce adjacent literals, except when the final literal is quantified.
@@ -589,7 +659,10 @@ struct _Parser(Movable):
                 or first == ord("$")
             ):
                 break
-            if self.case_insensitive and self.is_ascii_letter(first):
+            if self.case_insensitive and (
+                self.is_ascii_letter(first)
+                or (self.unicode and _fold_row(ord(self.peek_codepoint())) >= 0)
+            ):
                 break
             var width = self.codepoint_width_at(self.pos)
             if self.pos + width < self.pattern.byte_length():

@@ -16,6 +16,13 @@ backend = { name = "pixi-build-rattler-build", version = ">=0.3.13" }
 [feature.dev.tasks]
 test = "bash scripts/run_tests.sh"
 fmt = "mojo format moregex test"
+bench-setup = "python3 benchmarks/rebar/manage.py setup"
+bench-check = "python3 benchmarks/rebar/manage.py check"
+bench = "python3 benchmarks/rebar/manage.py run"
+bench-compare = "python3 benchmarks/rebar/manage.py compare"
+
+[feature.dev.dependencies]
+tomli = { version = ">=2.4,<3", channel = "conda-forge" }
 
 [dependencies]
 mojo = { version = ">=1.3.0.dev2026112705,<2", channel = "https://conda.modular.com/max-nightly" }

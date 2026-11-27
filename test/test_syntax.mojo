@@ -75,35 +75,31 @@ def test_continuation_backtracking() raises:
 
 def test_factored_utf8_byte_class_repetition() raises:
     comptime unbounded = Regex(
-        "(?:[A-Z]|[\\xC3][\\x80-\\x96]|[\\xC3][\\x98-\\xB6])+",
+        "(?:[A-Z]|[À-Ö]|[Ø-ö])+",
         unicode=True,
     )
     assert_equal(count[unbounded]("AÀÖØö!"), 1)
     assert_equal(count_spans[unbounded]("AÀÖØö!"), 9)
 
     comptime bounded = Regex(
-        "(?:[A-Z]|[\\xC3][\\x80-\\x96]|[\\xC3][\\x98-\\xB6]){2,3}",
+        "(?:[A-Z]|[À-Ö]|[Ø-ö]){2,3}",
         unicode=True,
     )
     assert_equal(count[bounded]("AÀÖØö!"), 2)
 
     comptime infix = Regex(
         (
-            "(?:[A-Za-z]|[\\xC3][\\x80-\\xB6])+herloc"
-            "(?:[A-Za-z]|[\\xC3][\\x80-\\xB6])+|"
-            "(?:[A-Za-z]|[\\xC3][\\x80-\\xB6])+olme"
-            "(?:[A-Za-z]|[\\xC3][\\x80-\\xB6])+"
+            "(?:[A-Za-z]|[À-ö])+herloc"
+            "(?:[A-Za-z]|[À-ö])+|"
+            "(?:[A-Za-z]|[À-ö])+olme"
+            "(?:[A-Za-z]|[À-ö])+"
         ),
         unicode=True,
     )
     assert_equal(count_spans[infix]("Holmes and Sherlock"), 14)
 
     comptime exact_sequence = Regex(
-        (
-            "(?:[A-Z]|[\\xC3][\\x80-\\x96]){2}[ ]"
-            "(?:[A-Z]|[\\xC3][\\x80-\\x96]){1}[ ]"
-            "(?:[A-Z]|[\\xC3][\\x80-\\x96]){2}"
-        ),
+        "(?:[A-Z]|[À-Ö]){2}[ ](?:[A-Z]|[À-Ö]){1}[ ](?:[A-Z]|[À-Ö]){2}",
         unicode=True,
     )
     assert_equal(count[exact_sequence]("AÀ B ÖZ! XX Y ZZ"), 2)

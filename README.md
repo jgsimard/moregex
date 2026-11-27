@@ -57,11 +57,20 @@ Supports literals, `.`, ASCII classes (`\d`, `\w`, `\s` and complements),
 bracket classes and ranges, alternation, capturing/noncapturing groups,
 greedy/lazy `?`, `*`, `+`, and counted repetition. Assertions include `^`, `$`
 (also before a final line feed), and ASCII `\b`/`\B`. Global and scoped
-`i`, `s`, and `m` flags enable ASCII case folding, dotall, and multiline mode.
+`i`, `s`, and `m` flags enable case folding, dotall, and multiline mode.
 
 Matching is byte-oriented by default. Exact UTF-8 literals work;
-`unicode=True` makes dot consume a complete code point. Classes, folding, and
-boundaries remain ASCII. There are no Unicode properties, look-around,
+`unicode=True` makes dot and character classes consume complete Unicode scalars.
+Case-insensitive Unicode patterns use Unicode 16.0.0 simple folding for literals
+and classes, including ranges and negation. This does not expand `ß` into `ss`,
+apply locale-specific Turkish folding, or normalize text. Captures retain the
+original input and byte offsets. Shorthand membership (`\w`, `\d`, `\s`) and
+word boundaries remain ASCII-defined; negative shorthand classes in Unicode
+mode complement those sets over Unicode scalars.
+
+With `unicode=True`, `[\xC3]` denotes U+00C3, rather than a raw UTF-8 lead byte.
+Use Unicode ranges such as `[À-Ö]`, or `unicode=False` for hand-encoded byte
+patterns. Byte mode retains ASCII-only folding. There are no Unicode properties, look-around,
 backreferences, or runtime-compiled patterns. Unsupported syntax and NFA-required
 repetitions exceeding the 256-copy expansion limit are rejected during parsing.
 
@@ -77,5 +86,26 @@ pixi run check                     # check formatting and run tests
 pixi run -e dev mojo run -I . benchmarks/bench_fallback.mojo
 ```
 
+Compare moregex with Rust regex using the [rebar benchmark suite](benchmarks/rebar/README.md):
+
+```bash
+pixi run -e dev bench-setup
+pixi run -e dev bench-check
+pixi run -e dev bench
+```
+
+The suite includes all 52 original cases in rebar's 14 curated groups, using their
+original patterns and datasets. Moregex runs supported matching cases; unsupported
+capabilities are listed explicitly. Rust also runs the original regex-compilation
+benchmarks. Results, failures, and machine metadata are saved in `build/rebar/`.
+
 Register new runtime modules in `test/run_tests.mojo` with a parameterized
 `run_tests` entry point. Negative compilation tests live in `test/compile_fail/`.
+
+Unicode folding data and its license are vendored. Builds need no network or
+Python for folding. Regenerate or verify the generated Mojo table offline:
+
+```bash
+python3 scripts/generate_unicode_casefold.py
+python3 scripts/generate_unicode_casefold.py --check
+```

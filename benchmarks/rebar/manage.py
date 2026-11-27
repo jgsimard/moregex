@@ -1,0 +1,371 @@
+"""Build and run the local rebar suite with the project's Pixi environment."""
+
+import csv
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timezone
+
+try:
+    import tomllib
+except ModuleNotFoundError:
+    import tomli as tomllib  # Python 3.10 in the pinned Mojo environment.
+
+SUITE = Path(__file__).resolve().parent
+ROOT = SUITE.parent.parent
+BUILD = ROOT / "build/rebar"
+UPSTREAM = ROOT / "build/rebar-upstream"
+REBAR_REV = "463d00f31887e84c38467805b9e3122c314b9521"
+REBAR_URL = "https://github.com/BurntSushi/rebar.git"
+REBAR = UPSTREAM / "target/release/rebar"
+RUST = UPSTREAM / "engines/rust/regex/target/release/main"
+NATIVE = BUILD / "moregex-runner"
+PREPARED = BUILD / "suite"
+
+
+def unsupported():
+    return tomllib.loads((SUITE / "unsupported.toml").read_text())["unsupported"]
+
+
+def call(args, **kwargs):
+    kwargs.setdefault("check", True)
+    return subprocess.run([str(arg) for arg in args], cwd=ROOT, **kwargs)
+
+
+def output(args):
+    return call(args, capture_output=True, text=True).stdout.strip()
+
+
+def cargo(manifest):
+    env = os.environ.copy()
+    # Keep downloaded tools and dependencies in the ignored build directory.
+    env.setdefault("CARGO_HOME", str(BUILD / "cargo-home"))
+    call(["cargo", "build", "--release", "--locked", "--manifest-path", manifest], env=env)
+
+
+def require_upstream():
+    if not UPSTREAM.is_dir() or output(["git", "-C", UPSTREAM, "rev-parse", "HEAD"]) != REBAR_REV:
+        raise ValueError("run `pixi run -e dev bench-setup` to fetch the pinned rebar revision")
+
+
+def build_rust():
+    require_upstream()
+    cargo(UPSTREAM / "engines/rust/regex/Cargo.toml")
+
+
+def prepare_suite():
+    """Verify upstream fidelity, then stage definitions and exact input bytes."""
+    require_upstream()
+    expected_groups = {name for name in output([
+        "git", "-C", UPSTREAM, "ls-tree", "--name-only",
+        f"{REBAR_REV}:benchmarks/definitions/curated",
+    ]).splitlines() if name.endswith(".toml")}
+    actual_groups = {path.name for path in (SUITE / "definitions/curated").glob("*.toml")}
+    if actual_groups != expected_groups:
+        raise ValueError("local curated groups differ from pinned upstream inventory")
+    exclusions = {(item["name"], item["engine"]): item["reason"] for item in unsupported()}
+    seen_exclusions = set()
+    files = {}
+    resources = set()
+    if (PREPARED / "definitions").exists():
+        shutil.rmtree(PREPARED / "definitions")
+    for path in sorted((SUITE / "definitions").rglob("*.toml")):
+        relative = path.relative_to(SUITE)
+        source_path = "benchmarks/" + relative.as_posix()
+        # Read the pinned Git object, so local changes in the checkout cannot
+        # silently alter the reference benchmark definitions.
+        original = call(["git", "-C", UPSTREAM, "show", f"{REBAR_REV}:{source_path}"],
+                        capture_output=True).stdout
+        reference = tomllib.loads(original.decode())
+        projected = tomllib.loads(path.read_text())
+        restored = tomllib.loads(path.read_text())
+        if len(projected["bench"]) != len(reference["bench"]):
+            raise ValueError(f"benchmark case count differs from upstream: {relative}")
+        for bench, restored_bench, upstream_bench in zip(
+                projected["bench"], restored["bench"], reference["bench"]):
+            name = f"{relative.with_suffix('').relative_to('definitions').as_posix()}/{bench['name']}"
+            engines = []
+            for engine in ("moregex", "rust/regex"):
+                if (name, engine) in exclusions:
+                    seen_exclusions.add((name, engine))
+                else:
+                    engines.append(engine)
+            if bench["engines"] != engines:
+                raise ValueError(f"unexpected engine participation: {name}")
+            restored_bench["engines"] = upstream_bench["engines"]
+            for directory, spec in (("haystacks", upstream_bench["haystack"]),
+                                    ("regexes", upstream_bench["regex"])):
+                if isinstance(spec, dict) and "path" in spec:
+                    resources.add(f"{directory}/{spec['path']}")
+        if restored != reference:
+            raise ValueError(f"benchmark definitions differ from pinned upstream: {relative}")
+        destination = PREPARED / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(path.read_bytes())
+        files[source_path] = hashlib.sha256(original).hexdigest()
+    if seen_exclusions != set(exclusions):
+        raise ValueError("unsupported manifest references a missing benchmark or engine")
+    for relative in sorted(resources):
+        source_path = f"benchmarks/{relative}"
+        source = UPSTREAM / source_path
+        expected = output(["git", "-C", UPSTREAM, "rev-parse", f"{REBAR_REV}:{source_path}"])
+        if output(["git", "-C", UPSTREAM, "hash-object", source]) != expected:
+            raise ValueError(f"resource differs from pinned upstream: {relative}")
+        destination = PREPARED / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, destination)
+        files[source_path] = hashlib.sha256(source.read_bytes()).hexdigest()
+    # Engine working directories were authored relative to this source suite.
+    # Resolve them before moving engines.toml into the generated suite.
+    engine_lines = []
+    for line in (SUITE / "engines.toml").read_text().splitlines():
+        if line.startswith("cwd = "):
+            cwd = tomllib.loads(line)["cwd"]
+            line = "cwd = " + json.dumps(str((SUITE / cwd).resolve()))
+        engine_lines.append(line)
+    (PREPARED / "engines.toml").write_text("\n".join(engine_lines) + "\n")
+    return files
+
+
+def report_unsupported(names=None):
+    for item in unsupported():
+        if names is not None and item["name"] not in names:
+            continue
+        print(f"Unsupported: {item['name']} / {item['engine']}: {item['reason']}", file=sys.stderr)
+
+
+MODELS = {"count": 0, "count-spans": 1, "count-captures": 2, "grep": 3, "grep-captures": 4}
+
+
+def klv_fields(raw):
+    """Decode rebar's materialized input without reimplementing its transforms."""
+    fields = {}
+    offset = 0
+    while offset < len(raw):
+        key_end = raw.index(b":", offset)
+        length_end = raw.index(b":", key_end + 1)
+        length = int(raw[key_end + 1:length_end])
+        start = length_end + 1
+        end = start + length
+        if length < 0 or end >= len(raw) or raw[end:end + 1] != b"\n":
+            raise ValueError("invalid KLV framing")
+        fields.setdefault(raw[offset:key_end].decode(), []).append(raw[start:end])
+        offset = end + 1
+    return fields
+
+
+def build_moregex():
+    prepare_suite()
+    BUILD.mkdir(parents=True, exist_ok=True)
+    patterns = set()
+    for path in sorted((SUITE / "definitions").rglob("*.toml")):
+        for bench in tomllib.loads(path.read_text())["bench"]:
+            if "moregex" not in bench["engines"]:
+                continue
+            if bench["model"] not in MODELS:
+                raise ValueError(f"unsupported moregex benchmark: {path}:{bench['name']}")
+            name = f"{path.relative_to(SUITE / 'definitions').with_suffix('').as_posix()}/{bench['name']}"
+            fields = klv_fields(tool("klv", "-d", PREPARED, name, capture_output=True).stdout)
+            if len(fields.get("pattern", [])) != 1:
+                raise ValueError(f"moregex requires a single pattern: {name}")
+            pattern = fields["pattern"][0].decode()
+            insensitive = bench.get("case-insensitive", False)
+            unicode_mode = bench.get("unicode", False)
+            patterns.add((pattern, insensitive, unicode_mode, bench["model"]))
+    if not patterns:
+        raise ValueError("no moregex patterns found")
+
+    sources = sorted((ROOT / "moregex").glob("*.mojo")) + [SUITE / "runner.mojo", Path(__file__)]
+    digest = hashlib.sha256()
+    for path in sources:
+        digest.update(str(path.relative_to(ROOT)).encode())
+        digest.update(path.read_bytes())
+    digest.update(repr(sorted(patterns)).encode())
+    mojo_version = output(["pixi", "run", "-e", "dev", "mojo", "--version"])
+    package_version = tomllib.loads((ROOT / "pixi.toml").read_text())["package"]["version"]
+    version = f"{package_version}+{digest.hexdigest()[:12]} ({mojo_version})"
+    if NATIVE.is_file():
+        cached = call([NATIVE, "--version"], capture_output=True, text=True, check=False)
+        if cached.returncode == 0 and cached.stdout.strip() == version:
+            print("Using cached moregex runner (sources and compiler unchanged).", file=sys.stderr)
+            return
+    lines = [
+        '"""Generated by benchmarks/rebar/manage.py; edit definitions instead."""',
+        "from std.sys import argv",
+        "from moregex import Regex",
+        "from runner import read_config, run",
+        "",
+        "def main() raises:",
+        "    var args = argv()",
+        '    if len(args) == 2 and args[1] == "--version":',
+        f"        print({json.dumps(version)})",
+        "        return",
+        "    if len(args) != 1:",
+        '        raise Error("usage: moregex-runner [--version]")',
+        "    var config = read_config()",
+    ]
+    for pattern, insensitive, unicode_mode, model in sorted(patterns):
+        literal = json.dumps(pattern, ensure_ascii=False)
+        lines.extend([
+            f"    if config.model == {json.dumps(model)} and config.pattern == {literal} and config.case_insensitive == {insensitive} and config.unicode_mode == {unicode_mode}:",
+            f"        run[Regex({literal}, case_insensitive={insensitive}, unicode={unicode_mode}), {MODELS[model]}](config)",
+            "        return",
+        ])
+    lines.append('    raise Error("pattern is not prepared; rebuild the moregex runner")')
+    generated = BUILD / "main.mojo"
+    generated.write_text("\n".join(lines) + "\n")
+    call(["pixi", "run", "-e", "dev", "mojo", "build", "-O3", "-Werror",
+          "-I", ROOT, "-I", SUITE, generated, "-o", NATIVE])
+
+
+def setup():
+    BUILD.mkdir(parents=True, exist_ok=True)
+    if not UPSTREAM.exists():
+        call(["git", "init", UPSTREAM])
+        call(["git", "-C", UPSTREAM, "remote", "add", "origin", REBAR_URL])
+    head = subprocess.run(["git", "-C", str(UPSTREAM), "rev-parse", "--verify", "HEAD"],
+                          capture_output=True, text=True, check=False)
+    if head.returncode or head.stdout.strip() != REBAR_REV:
+        call(["git", "-C", UPSTREAM, "fetch", "--depth", "1", "origin", REBAR_REV])
+        call(["git", "-C", UPSTREAM, "checkout", "--detach", REBAR_REV])
+    cargo(UPSTREAM / "Cargo.toml")
+    build_rust()
+    build_moregex()
+
+
+def tool(*args, **kwargs):
+    require_upstream()
+    return call([REBAR, *args], **kwargs)
+
+
+def check():
+    build_moregex()
+    call(["pixi", "run", "-e", "dev", "mojo", "run", "-Werror", "-I", ROOT,
+          "-I", SUITE, SUITE / "test_models.mojo"])
+    call([sys.executable, "-m", "unittest", "discover", "-s", SUITE, "-p", "test_runner.py"])
+    result = tool("measure", "-d", PREPARED, "--test", "--timeout", "60s",
+                  capture_output=True, text=True, check=False)
+    (BUILD / "verification.csv").write_text(result.stdout)
+    (BUILD / "verification.log").write_text(result.stderr)
+    print(result.stdout, end="")
+    if result.stderr:
+        print(result.stderr, file=sys.stderr, end="")
+    rows = list(csv.reader(result.stdout.splitlines()))
+    report_unsupported()
+    failures = [row for row in rows if row[-1] != "OK"]
+    if result.returncode or not rows or failures:
+        raise ValueError(f"{len(failures)} of {len(rows)} engine/case checks failed; see build/rebar/verification.csv")
+
+
+def measurement_groups(args):
+    listing = tool("measure", "-d", PREPARED, *args, "--list", capture_output=True, text=True)
+    return sorted({row[0].rsplit("/", 1)[0] for row in csv.reader(listing.stdout.splitlines())})
+
+
+def group_arguments(args, groups, group):
+    # Rebar combines multiple -f rules by order, rather than intersection.
+    # Excluding the other groups last preserves the user's existing filters.
+    others = [re.escape(other) for other in groups if other != group]
+    return [*args, "-F", "^(?:" + "|".join(others) + ")/"] if others else list(args)
+
+
+def measure(args):
+    # Later command-line options override these quick comparison defaults.
+    args = ["--max-time", "50ms", "--max-warmup-time", "20ms", "--timeout", "60s", *args]
+    build_moregex()
+    groups = measurement_groups(args)
+    if not groups:
+        raise ValueError("no benchmarks matched the filters")
+    results = BUILD / "results.csv"
+    measurement_failed = False
+    with results.open("w") as stream:
+        writer = None
+        for index, group in enumerate(groups, 1):
+            print(f"\n[{index}/{len(groups)}] {group}", flush=True)
+            group_results = BUILD / "groups" / f"{group}.csv"
+            group_results.parent.mkdir(parents=True, exist_ok=True)
+            with group_results.open("w") as group_stream:
+                measurement = tool("measure", "-d", PREPARED,
+                                   *group_arguments(args, groups, group),
+                                   stdout=group_stream, check=False)
+            measurement_failed |= measurement.returncode != 0
+            with group_results.open() as group_stream:
+                reader = csv.DictReader(group_stream)
+                group_rows = list(reader)
+                if not group_rows:
+                    raise ValueError(f"no measurements for {group}: inspect {group_results}")
+                if writer is None:
+                    writer = csv.DictWriter(stream, fieldnames=reader.fieldnames)
+                    writer.writeheader()
+                writer.writerows(group_rows)
+            stream.flush()
+            tool("cmp", group_results)
+            report_unsupported({row["name"] for row in group_rows})
+            for row in group_rows:
+                if row["err"]:
+                    print(f"Failed: {row['name']} / {row['engine']}: {row['err']}", file=sys.stderr)
+    with results.open() as stream:
+        rows = list(csv.DictReader(stream))
+    if not rows:
+        raise ValueError(f"no measurements: inspect {results}")
+    failures = [{"name": row["name"], "engine": row["engine"], "error": row["err"]}
+                for row in rows if row["err"]]
+    metadata = {
+        "time_utc": datetime.now(timezone.utc).isoformat(),
+        "platform": platform.platform(),
+        "cpu": next((line.split(":", 1)[1].strip() for line in Path("/proc/cpuinfo").read_text().splitlines()
+                     if line.startswith("model name")), platform.machine()),
+        "moregex_revision": output(["git", "rev-parse", "HEAD"]),
+        "working_tree": output(["git", "status", "--short"]),
+        "moregex": output([NATIVE, "--version"]),
+        "rust_regex": output([RUST, "--version"]),
+        "rustc": output(["rustc", "--version"]),
+        "rebar_revision": REBAR_REV,
+        "upstream_files_sha256": prepare_suite(),
+        "unsupported": unsupported(),
+        "failures": failures,
+        "suite_files_sha256": {
+            str(path.relative_to(SUITE)): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in sorted(SUITE.rglob("*"))
+            if path.is_file() and path.suffix in {".toml", ".mojo", ".py"}
+        },
+        "arguments": args,
+        "groups": groups,
+    }
+    (BUILD / "results.metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
+    print(f"\nResults: {results.relative_to(ROOT)}", file=sys.stderr)
+    if measurement_failed or failures:
+        raise ValueError(f"{len(failures)} of {len(rows)} measurements failed; results and metadata were saved")
+
+
+def main():
+    command, *args = sys.argv[1:] or ["help"]
+    if command == "setup":
+        setup()
+    elif command == "build-moregex":
+        build_moregex()
+    elif command == "build-rust":
+        build_rust()
+    elif command == "check":
+        check()
+    elif command == "run":
+        measure(args)
+    elif command == "compare":
+        tool("cmp", *(args or [BUILD / "results.csv"]))
+    elif command == "tool":
+        tool(*args)
+    else:
+        raise ValueError("usage: manage.py {setup|build-moregex|build-rust|check|run|compare|tool} [rebar arguments]")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, subprocess.CalledProcessError, FileNotFoundError) as error:
+        sys.exit(str(error))

@@ -1,7 +1,21 @@
 """Generic compile-time AST matcher."""
 
-from ._width import _fixed_node_width
-from ._ast import RegexNode, SequenceNode
+from std.utils import StaticTuple
+
+from ._width import (
+    _fixed_node_width,
+    _semantic_fixed_width,
+    _semantic_minimum_width,
+)
+from ._ast import (
+    BracketClassNode,
+    CaptureNode,
+    LiteralNode,
+    OrNode,
+    RegexNode,
+    RepeatNode,
+    SequenceNode,
+)
 from ._common import (
     _MatchResult,
     _bracket_accepts,
@@ -15,6 +29,89 @@ from ._analysis import _is_one_byte_class_node
 from ._byte_scan import _one_byte_run_end
 
 
+def _first_byte_masks(
+    nodes: List[RegexNode], index: Int
+) -> StaticTuple[UInt64, 4]:
+    """Conservative start-byte masks without specializing on the entire AST."""
+    ref node = nodes[index]
+    var masks = StaticTuple[UInt64, 4]()
+    if node.isa[BracketClassNode]():
+        var bracket = node[BracketClassNode]
+        for item in range(bracket.count):
+            for value in range(
+                max(0, bracket.lows[item]), min(255, bracket.highs[item]) + 1
+            ):
+                masks[value // 64] |= UInt64(1) << UInt64(value % 64)
+        if bracket.negated:
+            for word in range(4):
+                masks[word] = ~masks[word]
+        return masks
+    if node.isa[LiteralNode]():
+        ref literal = node[LiteralNode].value
+        if literal.byte_length() > 0:
+            var value = Int(literal.as_bytes()[0])
+            masks[value // 64] |= UInt64(1) << UInt64(value % 64)
+        return masks
+    if node.isa[CaptureNode]():
+        return _first_byte_masks(nodes, node[CaptureNode].child)
+    if node.isa[RepeatNode]():
+        var repeat = node[RepeatNode]
+        return masks if repeat.maximum == 0 else _first_byte_masks(
+            nodes, repeat.child
+        )
+    if node.isa[SequenceNode]():
+        var sequence = node[SequenceNode]
+        for item in range(sequence.count):
+            var child = _first_byte_masks(nodes, sequence.items[item])
+            for word in range(4):
+                masks[word] |= child[word]
+            if _semantic_minimum_width(nodes, sequence.items[item]) > 0:
+                break
+        return masks
+    if node.isa[OrNode]():
+        var alternation = node[OrNode]
+        for item in range(alternation.count):
+            var child = _first_byte_masks(nodes, alternation.options[item])
+            for word in range(4):
+                masks[word] |= child[word]
+        return masks
+    # Unknown predicates and assertions may conservatively accept any start.
+    for word in range(4):
+        masks[word] = ~UInt64(0)
+    return masks
+
+
+def _alternation_has_unique_width(
+    nodes: List[RegexNode], alternation: OrNode
+) -> Bool:
+    """Whether matching alternatives cannot disagree about consumed width."""
+    var widths = List[Int]()
+    var starts = List[StaticTuple[UInt64, 4]]()
+    for option in range(alternation.count):
+        var child = alternation.options[option]
+        var width = _semantic_fixed_width(nodes, child, False)
+        if width <= 0:
+            return False
+        var mask = _first_byte_masks(nodes, child)
+        for prior in range(len(widths)):
+            if widths[prior] != width:
+                for word in range(4):
+                    if starts[prior][word] & mask[word] != 0:
+                        return False
+        widths.append(width)
+        starts.append(mask)
+    return True
+
+
+@no_inline
+def _match_disjoint_alternation[
+    nodes: List[RegexNode], node_index: Int
+](text: StringSpan, start: Int) -> Optional[_MatchResult]:
+    # Keep variable UTF-8 widths opaque to LLVM's tail duplication. The
+    # alternatives are disjoint, so the sequence continuation is needed once.
+    return _match_node[nodes, node_index](text, start)
+
+
 @inline(.always)
 def _match_sequence_from[
     nodes: List[RegexNode], sequence: SequenceNode, item: Int
@@ -25,23 +122,29 @@ def _match_sequence_from[
     comptime child = nodes[child_index]
     comptime match child:
         case .Or(alternation):
-            comptime for option in range(alternation.count):
-                var alternative = _match_node[
-                    nodes, alternation.options[option]
-                ](text, start)
-                if alternative:
-                    var alternative_length = (
-                        alternative.unsafe_value().consumed()
-                    )
-                    var suffix = _match_sequence_from[
-                        nodes, sequence, item + 1
-                    ](text, start + alternative_length)
-                    if suffix:
-                        return _MatchResult(
-                            alternative_length
-                            + suffix.unsafe_value().consumed()
+            # Share the suffix for fixed-width or lead-byte-disjoint choices.
+            # Folded scalar sequences would otherwise expand exponentially.
+            comptime if not (
+                _fixed_node_width[nodes, child_index]() >= 0
+                or _alternation_has_unique_width(nodes, alternation)
+            ):
+                comptime for option in range(alternation.count):
+                    var alternative = _match_node[
+                        nodes, alternation.options[option]
+                    ](text, start)
+                    if alternative:
+                        var alternative_length = (
+                            alternative.unsafe_value().consumed()
                         )
-            return None
+                        var suffix = _match_sequence_from[
+                            nodes, sequence, item + 1
+                        ](text, start + alternative_length)
+                        if suffix:
+                            return _MatchResult(
+                                alternative_length
+                                + suffix.unsafe_value().consumed()
+                            )
+                return None
         case .Repeat(repeat):
             comptime child_width = _fixed_node_width[nodes, repeat.child]()
             comptime if child_width > 0:
@@ -118,7 +221,18 @@ def _match_sequence_from[
         case _:
             pass
 
-    var result = _match_node[nodes, child_index](text, start)
+    var result: Optional[_MatchResult]
+    comptime if child.isa[OrNode]():
+        comptime if _fixed_node_width[
+            nodes, child_index
+        ]() < 0 and _alternation_has_unique_width(nodes, child[OrNode]):
+            result = _match_disjoint_alternation[nodes, child_index](
+                text, start
+            )
+        else:
+            result = _match_node[nodes, child_index](text, start)
+    else:
+        result = _match_node[nodes, child_index](text, start)
     if not result:
         return None
     var suffix = _match_sequence_from[nodes, sequence, item + 1](
