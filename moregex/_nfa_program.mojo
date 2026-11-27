@@ -1,6 +1,8 @@
 """Compile-time Thompson NFA program construction."""
 
 from std.utils import StaticTuple
+from std.os import abort
+from ._program_size import MAX_PROGRAM_STATES
 
 from ._ast import (
     CHAR_BYTE_DOTALL,
@@ -20,6 +22,8 @@ comptime _NFA_ASSERT = 4
 comptime _NFA_SPLIT = 5
 comptime _NFA_CAPTURE_START = 6
 comptime _NFA_CAPTURE_END = 7
+comptime _NFA_UNICODE_CLASS = 8
+comptime _NFA_UTF8_TAIL = 9
 comptime _NFA_STRICT_END = -1
 
 
@@ -75,6 +79,8 @@ def _emit_instruction(
     mask2: UInt64 = 0,
     mask3: UInt64 = 0,
 ) -> Int:
+    if len(program) >= MAX_PROGRAM_STATES:
+        abort("invalid regex: compiled program exceeds the 100 MiB budget")
     var pc = len(program)
     program.append(
         _NFAInstruction(kind, out1, out2, arg, mask0, mask1, mask2, mask3)
@@ -164,6 +170,13 @@ def _compile_node(
                 )
             return start
         case .CharClass(ref char_class):
+            if char_class.kind >= 10:
+                var tail = _emit_instruction(
+                    program, _NFA_UTF8_TAIL, continuation, -1, 0
+                )
+                return _emit_instruction(
+                    program, _NFA_UNICODE_CLASS, tail, -1, char_class.kind
+                )
             if (
                 char_class.kind == CHAR_UNICODE_DOT
                 or char_class.kind == CHAR_UNICODE_DOTALL

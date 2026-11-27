@@ -26,3 +26,5 @@ from ._find import (
     finditer,
     finditer_span,
 )
+
+from ._set import RegexSet, PatternMatch

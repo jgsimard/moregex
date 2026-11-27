@@ -1,10 +1,11 @@
 """Public compile-time-specialized regex API."""
 
 from ._syntax import Regex
+from ._large import _large_count
 from ._execute import (
     _count_impl,
-    search,
-    search_span,
+    search as _single_search,
+    search_span as _single_search_span,
 )
 from ._matcher import matches, matches_span
 from ._analysis import (
@@ -72,6 +73,8 @@ def count_span[regex: Regex](text: StringSpan) -> Int:
 @inline(.always)
 def count_captures_span[regex: Regex](text: StringSpan) raises -> Int:
     """Count participating groups in all non-overlapping matches."""
+    comptime guard not regex.uses_table else:
+        return _large_count[regex, 2](text)
     comptime if _is_anchored_lazy_capture_record[regex]():
         return (
             regex.capture_count
@@ -169,6 +172,8 @@ def _grep_capture_lines[regex: Regex](text: String) raises -> Int:
 @inline(.always)
 def count_matching_lines[regex: Regex](text: String) -> Int:
     """Count input lines containing a match."""
+    comptime guard not regex.uses_table else:
+        return _grep_search_lines[regex](text)
     comptime lazy_literal = _anchored_lazy_literal_plan[
         regex.nodes, regex.root
     ]()
@@ -186,6 +191,8 @@ def count_matching_lines[regex: Regex](text: String) -> Int:
 @inline(.always)
 def count_line_captures[regex: Regex](text: String) raises -> Int:
     """Count capture participation after matching each input line."""
+    comptime guard not regex.uses_table else:
+        return _grep_capture_lines[regex](text)
     comptime if (
         _all_captures_mandatory[regex]()
         and _is_anchored_prefix_delimited_line[regex.nodes, regex.root]()
@@ -215,3 +222,47 @@ def grep[regex: Regex](text: String) -> Int:
 def grep_captures[regex: Regex](text: String) raises -> Int:
     """Compatibility alias for count_line_captures."""
     return count_line_captures[regex](text)
+
+
+# RegexSet overloads share the public function families with single Regex.
+from ._set import RegexSet, _set_find, _set_count
+
+
+@inline(.always)
+def search[regex: Regex](text: String) -> Bool:
+    return _single_search[regex](text)
+
+
+@inline(.always)
+def search_span[regex: Regex](text: StringSpan) -> Bool:
+    return _single_search_span[regex](text)
+
+
+@inline(.always)
+def search[patterns: RegexSet](text: String) -> Bool:
+    return Bool(_set_find[patterns](text))
+
+
+@inline(.always)
+def search_span[patterns: RegexSet](text: StringSpan) -> Bool:
+    return Bool(_set_find[patterns](text))
+
+
+@inline(.always)
+def count[patterns: RegexSet](text: String) -> Int:
+    return _set_count[patterns](text)
+
+
+@inline(.always)
+def count_span[patterns: RegexSet](text: StringSpan) -> Int:
+    return _set_count[patterns](text)
+
+
+@inline(.always)
+def count_spans[patterns: RegexSet](text: String) -> Int:
+    return _set_count[patterns, True](text)
+
+
+@inline(.always)
+def count_spans_span[patterns: RegexSet](text: StringSpan) -> Int:
+    return _set_count[patterns, True](text)

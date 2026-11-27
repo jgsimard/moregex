@@ -1,0 +1,9 @@
+[package]
+name = "moregex-test-oracle"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+regex-automata = "=0.4.14"
+regex-syntax = "=0.8.11"

@@ -6,6 +6,8 @@ from ._ast import BracketClassNode, RegexNode
 from ._analysis import _bracket_mask
 from ._byte_predicates import _build_bracket_masks
 from ._width import _semantic_fixed_width
+from ._common import _runtime_class_accepts
+from ._unicode_predicates import _unicode_accepts
 
 
 def _prefix_byte_masks(
@@ -72,7 +74,20 @@ def _prefix_byte_masks(
                         result.append(child[offset])
                     if child_width <= 0 or child_width != len(child):
                         break
-        case .Empty(_) | .ZeroWidth(_) | .CharClass(_):
+        case .CharClass(ref kind):
+            var masks = StaticTuple[UInt64, 4]()
+            for value in range(256):
+                var accepts = _runtime_class_accepts(kind.kind, value)
+                if kind.kind >= 10:
+                    accepts = _unicode_accepts(
+                        kind.kind, value
+                    ) if value < 128 else (0xC2 <= value <= 0xF4)
+                elif kind.kind == 5 or kind.kind == 6:
+                    accepts = value < 128 or 0xC2 <= value <= 0xF4
+                if accepts:
+                    masks[value // 64] |= UInt64(1) << UInt64(value % 64)
+            result.append(masks)
+        case .Empty(_) | .ZeroWidth(_):
             # Unhandled consuming predicates stop extraction; assertions are
             # skipped by the enclosing sequence's zero-width check.
             pass

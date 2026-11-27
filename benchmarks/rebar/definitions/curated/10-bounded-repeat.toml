@@ -57,7 +57,7 @@ count = [
   { engine = 'hyperscan', count = 8570 },
   { engine = '.*', count = 3475 },
 ]
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 
 [[bench]]
 model = "count"

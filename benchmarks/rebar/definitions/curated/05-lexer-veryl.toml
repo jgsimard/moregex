@@ -76,7 +76,7 @@ name = "single"
 regex = { path = "wild/parol-veryl.txt", per-line = "alternate" }
 haystack = { path = "wild/parol-veryl.vl" }
 count = 124_800
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 `d/.*/std-regex` is excluded because its match count is 5,491,200. This suggest
 it is either buggy or something funny is going on.
@@ -117,7 +117,7 @@ count = [
   { engine = 'hyperscan', count = 669_500 },
   { engine = '.*', count = 150_600 },
 ]
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 Hyperscan reports everything that matches, including overlapping matches,
 and that's why its count is higher. It is likely still serviceable for

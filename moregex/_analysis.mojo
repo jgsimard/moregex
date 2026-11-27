@@ -802,7 +802,7 @@ def _is_one_byte_class_node[nodes: List[RegexNode], node_index: Int]() -> Bool:
     comptime if node.isa[CharClassNode]():
         return (
             node[CharClassNode].kind < CHAR_UNICODE_DOT
-            or node[CharClassNode].kind > CHAR_UNICODE_DOTALL
+            or CHAR_UNICODE_DOTALL < node[CharClassNode].kind < 10
         )
     return node.isa[BracketClassNode]()
 

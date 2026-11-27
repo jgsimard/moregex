@@ -21,46 +21,69 @@ from ._ast_equal import _same_bracket_class
 
 @inline(.always)
 def _append_range(
-    mut lows: List[Int], mut highs: List[Int], low: Int, high: Int
+    mut lows: List[Int], mut highs: List[Int], var low: Int, var high: Int
 ):
-    var sorted_lows = lows.copy()
-    var sorted_highs = highs.copy()
-    sorted_lows.append(low)
-    sorted_highs.append(high)
-
-    for i in range(len(sorted_lows)):
-        var best = i
-        for j in range(i + 1, len(sorted_lows)):
-            if sorted_lows[j] < sorted_lows[best]:
-                best = j
-        if best != i:
-            var saved_low = sorted_lows[i]
-            var saved_high = sorted_highs[i]
-            sorted_lows[i] = sorted_lows[best]
-            sorted_highs[i] = sorted_highs[best]
-            sorted_lows[best] = saved_low
-            sorted_highs[best] = saved_high
-
-    var merged_lows = List[Int]()
-    var merged_highs = List[Int]()
-    for i in range(len(sorted_lows)):
-        if (
-            len(merged_lows) > 0
-            and sorted_lows[i] <= merged_highs[len(merged_highs) - 1] + 1
-        ):
-            merged_highs[len(merged_highs) - 1] = max(
-                merged_highs[len(merged_highs) - 1], sorted_highs[i]
-            )
+    if low > high:
+        return
+    var result_lows = List[Int]()
+    var result_highs = List[Int]()
+    var inserted = False
+    for i in range(len(lows)):
+        if highs[i] + 1 < low:
+            result_lows.append(lows[i])
+            result_highs.append(highs[i])
+        elif high + 1 < lows[i]:
+            if not inserted:
+                result_lows.append(low)
+                result_highs.append(high)
+                inserted = True
+            result_lows.append(lows[i])
+            result_highs.append(highs[i])
         else:
-            merged_lows.append(sorted_lows[i])
-            merged_highs.append(sorted_highs[i])
-    lows = merged_lows^
-    highs = merged_highs^
+            low = min(low, lows[i])
+            high = max(high, highs[i])
+    if not inserted:
+        result_lows.append(low)
+        result_highs.append(high)
+    lows = result_lows^
+    highs = result_highs^
 
 
 def _add_node(mut nodes: List[RegexNode], var node: RegexNode) -> Int:
     nodes.append(node^)
     return len(nodes) - 1
+
+
+def _chunk_nodes(
+    mut nodes: List[RegexNode], children: List[Int], alternatives: Bool
+) -> Int:
+    """Build ordered bounded-fanout nodes without limiting source arity."""
+    var current = children.copy()
+    var limit = MAX_BRANCHES if alternatives else MAX_SEQUENCE_ITEMS
+    while len(current) > 1:
+        var following = List[Int]()
+        for start in range(0, len(current), limit):
+            var count = min(limit, len(current) - start)
+            if count == 1:
+                following.append(current[start])
+            elif alternatives:
+                var items = StaticTuple[Int, MAX_BRANCHES]()
+                for i in range(count):
+                    items[i] = current[start + i]
+                following.append(
+                    _add_node(nodes, RegexNode.Or(OrNode(items, count)))
+                )
+            else:
+                var items = StaticTuple[Int, MAX_SEQUENCE_ITEMS]()
+                for i in range(count):
+                    items[i] = current[start + i]
+                following.append(
+                    _add_node(
+                        nodes, RegexNode.Sequence(SequenceNode(items, count))
+                    )
+                )
+        current = following^
+    return current[0]
 
 
 def _byte_sequence_cardinality(nodes: List[RegexNode], node_index: Int) -> Int:

@@ -81,7 +81,7 @@ count = [
   # or not).
   { engine = '.*', count = 111_817 },
 ]
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 As with many other benchmarks, Hyperscan reports all matches, even ones that
 are overlapping. This particular regex is too big to analyze closely, but it
@@ -101,7 +101,7 @@ count = [
   { engine = 'dotnet/compiled|icu|java/hotspot|javascript/v8', count = 111_825 },
   { engine = '.*', count = 111_841 },
 ]
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 ECMAScript engines such as `d/.*/std-regex`, `javascript/v8` and `regress`
 are included here despite its `\d` not being Unicode-aware (as required by

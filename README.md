@@ -42,8 +42,8 @@ def main() raises:
 
 `matches` requires a full-string match; `search` tests for a match anywhere.
 `find` returns the next `RegexMatch`, and `finditer` collects leftmost,
-non-overlapping matches. Offsets are byte positions; up to 32 numbered capture
-groups are supported, with strings copied on demand by `group(text, index)`.
+non-overlapping matches. Offsets are byte positions; numbered capture
+groups are sized to the pattern, with strings copied on demand by `group(text, index)`.
 `count` counts matches; `count_spans` sums their byte lengths. The `_span`
 variants accept borrowed `StringSpan` input (`count_span` counts matches).
 
@@ -51,12 +51,29 @@ Use `comptime regex = Regex("pattern")`; matching APIs take it as a compile-time
 parameter. Invalid or unsupported patterns abort with an `invalid regex`
 diagnostic, causing compilation to fail for `comptime` values.
 
+For multiple patterns, prepare an ordered `RegexSet` at compile time:
+
+```mojo
+from moregex import RegexSet, finditer, count
+
+def main():
+    comptime tokens = RegexSet(["[a-z]+", "[0-9]+"])
+    for found in finditer[tokens]("abc12"):
+        print(found.pattern_id(), found.start(), found.end())
+    print(count[tokens]("abc12"))  # 2
+```
+
+Set matches expose pattern IDs and byte spans. Earlier patterns win equal-start
+ties; each pattern has its own inline-flag scope. Set overloads provide `search`,
+`find`, `findall`/`finditer`, `count`, `count_spans`, and borrowed-input variants.
+Sets do not expose captures. All patterns remain compile-time parameters.
+
 ## Syntax and limits
 
-Supports literals, `.`, ASCII classes (`\d`, `\w`, `\s` and complements),
+Supports literals, `.`, character classes (`\d`, `\w`, `\s` and complements),
 bracket classes and ranges, alternation, capturing/noncapturing groups,
 greedy/lazy `?`, `*`, `+`, and counted repetition. Assertions include `^`, `$`
-(also before a final line feed), and ASCII `\b`/`\B`. Global and scoped
+(also before a final line feed), and `\b`/`\B`. Global and scoped
 `i`, `s`, and `m` flags enable case folding, dotall, and multiline mode.
 
 Matching is byte-oriented by default. Exact UTF-8 literals work;
@@ -64,15 +81,20 @@ Matching is byte-oriented by default. Exact UTF-8 literals work;
 Case-insensitive Unicode patterns use Unicode 16.0.0 simple folding for literals
 and classes, including ranges and negation. This does not expand `ß` into `ss`,
 apply locale-specific Turkish folding, or normalize text. Captures retain the
-original input and byte offsets. Shorthand membership (`\w`, `\d`, `\s`) and
-word boundaries remain ASCII-defined; negative shorthand classes in Unicode
-mode complement those sets over Unicode scalars.
+original input and byte offsets. With `unicode=True`, `\w`, `\d`, `\s` and
+word boundaries use Unicode semantics; byte mode uses ASCII semantics.
+Unicode letter properties `\p{L}` / `\P{L}` (also `Letter`) are supported.
+This changes the previous ASCII-only shorthand behavior in Unicode mode.
+ASCII `\s` also includes vertical tab and form feed; `\v` and `\f` escapes
+are recognized both inside and outside brackets.
 
 With `unicode=True`, `[\xC3]` denotes U+00C3, rather than a raw UTF-8 lead byte.
 Use Unicode ranges such as `[À-Ö]`, or `unicode=False` for hand-encoded byte
-patterns. Byte mode retains ASCII-only folding. There are no Unicode properties, look-around,
-backreferences, or runtime-compiled patterns. Unsupported syntax and NFA-required
-repetitions exceeding the 256-copy expansion limit are rejected during parsing.
+patterns. Byte mode retains ASCII-only folding. Other Unicode properties, look-around,
+backreferences, and runtime-compiled patterns are unsupported. Source alternations,
+sequences, and capture counts are no longer capped at 64, 32, and 32 respectively.
+Expanded programs have a checked 100 MiB budget. Large expressions use immutable
+compile-time bytecode and reusable heap workspace during matching.
 
 ## Development
 
@@ -95,8 +117,7 @@ pixi run -e dev bench
 ```
 
 The suite includes all 52 original cases in rebar's 14 curated groups, using their
-original patterns and datasets. Moregex runs supported matching cases; unsupported
-capabilities are listed explicitly. Rust also runs the original regex-compilation
+original patterns and datasets. Moregex runs all 38 matching cases. Rust also runs the original regex-compilation
 benchmarks. Results, failures, and machine metadata are saved in `build/rebar/`.
 
 Register new runtime modules in `test/run_tests.mojo` with a parameterized
@@ -108,4 +129,6 @@ Python for folding. Regenerate or verify the generated Mojo table offline:
 ```bash
 python3 scripts/generate_unicode_casefold.py
 python3 scripts/generate_unicode_casefold.py --check
+python3 scripts/generate_unicode_properties.py
+python3 scripts/generate_unicode_properties.py --check
 ```

@@ -479,7 +479,7 @@ def test_bounded_alternations() raises:
         count[class_literal_alternation](
             "Xaxxxr Xixn Xawyer\x00 Yinn\x0b Sawyer Finn "
         ),
-        2,
+        3,
     )
     var class_literal_vector_text = "x" * 63 + "Sawyer " + "x" * 64
     assert_equal(count[class_literal_alternation](class_literal_vector_text), 1)

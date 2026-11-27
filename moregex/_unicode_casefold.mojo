@@ -475,6 +475,23 @@ comptime _FOLD_MEMBERS = StaticString(
 )
 
 
+comptime _FOLD_ASCII_MEMBER_COUNT = 54
+comptime _FOLD_ASCII_ROWS = StaticString(
+    "0000410000200004200022000043000420000440006200004500082000046000A2000047000C2000048000E20000490010200004A00122"
+    "00004B0014300004C0017200004D0019200004E001B200004F001D2000050001F200005100212000052002320000530025300005400282"
+    "000055002A2000056002C2000057002E2000058003020000590032200005A0034200006100002000062000220000630004200006400062"
+    "00006500082000066000A2000067000C2000068000E20000690010200006A0012200006B0014300006C0017200006D0019200006E001B2"
+    "00006F001D2000070001F200007100212000072002320000730025300007400282000075002A2000076002C2000077002E200007800302"
+    "0000790032200007A00342"
+)
+
+comptime _FOLD_ASCII_MEMBERS = StaticString(
+    "000041000061000042000062000043000063000044000064000045000065000046000066000047000067000048000068000049000069"
+    "00004A00006A00004B00006B00212A00004C00006C00004D00006D00004E00006E00004F00006F000050000070000051000071000052"
+    "00007200005300007300017F00005400007400005500007500005600007600005700007700005800007800005900007900005A00007A"
+)
+
+
 def _fold_hex(data: StaticString, start: Int, length: Int) -> Int:
     var value = 0
     var bytes = data.as_bytes()
@@ -487,21 +504,40 @@ def _fold_hex(data: StaticString, start: Int, length: Int) -> Int:
 
 
 def _fold_key(index: Int) -> Int:
+    if index < 52:
+        return 65 + index if index < 26 else 97 + index - 26
     return _fold_hex(_FOLD_ROWS, index * 11, 6)
 
 
 def _fold_data(index: Int) -> UInt64:
     return (UInt64(_fold_key(index)) << 32) | UInt64(
-        _fold_hex(_FOLD_ROWS, index * 11 + 6, 5)
+        _fold_hex(
+            _FOLD_ASCII_ROWS if index < 52 else _FOLD_ROWS, index * 11 + 6, 5
+        )
     )
 
 
 def _fold_member(index: Int) -> Int:
-    return _fold_hex(_FOLD_MEMBERS, index * 6, 6)
+    return _fold_hex(
+        _FOLD_ASCII_MEMBERS if index
+        < _FOLD_ASCII_MEMBER_COUNT else _FOLD_MEMBERS,
+        index * 6,
+        6,
+    )
 
 
 def _fold_lower_bound(value: Int) -> Int:
-    var low = 0
+    if value <= 65:
+        return 0
+    if value <= 90:
+        return value - 65
+    if value <= 97:
+        return 26
+    if value <= 122:
+        return 26 + value - 97
+    if value < 128:
+        return 52
+    var low = 52
     var high = 2938
     while low < high:
         var middle = (low + high) // 2

@@ -381,6 +381,11 @@ def _factor_two_byte_classes(mut nodes: List[RegexNode], root: Int) -> Int:
 def _intern_class_node(
     mut nodes: List[RegexNode], var candidate: RegexNode
 ) -> Int:
+    # Bound interpreter allocations: scanning a large arena for every class
+    # copies predicate payloads repeatedly. Large expressions use bytecode and
+    # do not need this small-pattern specialization-key deduplication.
+    if len(nodes) > 256:
+        return _add_node(nodes, candidate^)
     # Repeated letters, including letters in different alternatives, share the
     # same immutable class graph instead of multiplying specialization keys.
     for index in range(len(nodes)):
@@ -454,6 +459,22 @@ def _append_class_graph(
 def _lower_unicode_class(
     mut nodes: List[RegexNode], lows: List[Int], highs: List[Int]
 ) -> Int:
+    # ASCII scalar sets already are byte predicates. Avoid interning them by
+    # scanning the full arena for every repeated numeric class in large regexes.
+    if len(lows) <= MAX_CLASS_RANGES and (
+        len(highs) == 0 or highs[len(highs) - 1] < 128
+    ):
+        var byte_lows = StaticTuple[Int, MAX_CLASS_RANGES]()
+        var byte_highs = StaticTuple[Int, MAX_CLASS_RANGES]()
+        for index in range(len(lows)):
+            byte_lows[index] = lows[index]
+            byte_highs[index] = highs[index]
+        return _add_node(
+            nodes,
+            RegexNode.BracketClass(
+                BracketClassNode(byte_lows, byte_highs, len(lows), False)
+            ),
+        )
     # Prepare each class locally, so discarded interval splits and factoring
     # intermediates never inflate every downstream regex specialization.
     var prepared = List[RegexNode]()

@@ -18,6 +18,7 @@ from ._ast import (
     CHAR_UNICODE_DOTALL,
     BracketClassNode,
 )
+from ._unicode_predicates import _unicode_boundary, _unicode_accepts, _scalar_at
 from std.memory import MaybeUninit
 from std.sys import size_of
 from std.utils._nicheable import UnsafeSingleNicheable
@@ -98,6 +99,8 @@ def _is_ascii_word(value: Int) -> Bool:
 @inline(.always)
 def _zero_width_matches(kind: Int, text: StringSpan, position: Int) -> Bool:
     """Evaluate a standard zero-width assertion at an input position."""
+    if kind == 6 or kind == 7:
+        return _unicode_boundary(text, position, kind == 7)
     if kind == ASSERT_INPUT_START:
         return position == 0
     if kind == ASSERT_INPUT_END:
@@ -131,19 +134,21 @@ def _runtime_class_accepts(kind: Int, value: Int) -> Bool:
     if kind == CHAR_ASCII_DIGIT:
         return _is_ascii_digit(value)
     if kind == CHAR_ASCII_WHITESPACE:
-        return value == 32 or value == 9 or value == 10 or value == 13
+        return value == 32 or 9 <= value <= 13
     if kind == CHAR_ASCII_NON_WORD:
         return not _is_ascii_word(value)
     if kind == CHAR_ASCII_NON_DIGIT:
         return not _is_ascii_digit(value)
     if kind == CHAR_ASCII_NON_WHITESPACE:
-        return not (value == 32 or value == 9 or value == 10 or value == 13)
+        return not (value == 32 or 9 <= value <= 13)
     return kind == CHAR_BYTE_DOTALL
 
 
 @inline(.always)
 def _accepts_class[kind: Int](value: Int) -> Bool:
     """Evaluate a compile-time-selected byte-oriented character class."""
+    comptime if kind >= 10:
+        return True
     comptime if kind == CHAR_UNICODE_DOT or kind == CHAR_UNICODE_DOTALL:
         # Unicode classes validate code-point boundaries in `_match_class`;
         # byte-level filtering must conservatively keep every candidate.
@@ -176,6 +181,10 @@ def _match_class[
     kind: Int
 ](text: StringSpan, start: Int) -> Optional[_MatchResult]:
     if start >= text.byte_length():
+        return None
+    comptime if kind >= 10:
+        if _unicode_accepts(kind, _scalar_at(text, start)):
+            return _MatchResult(_utf8_codepoint_width(text, start))
         return None
     comptime if kind == CHAR_UNICODE_DOT or kind == CHAR_UNICODE_DOTALL:
         var width = _utf8_codepoint_width(text, start)
@@ -214,8 +223,7 @@ def _class_mask[
         return (
             values.eq(UInt8(32))
             | values.eq(UInt8(9))
-            | values.eq(UInt8(10))
-            | values.eq(UInt8(13))
+            | _byte_range_mask[10, 13, width](values)
         )
     elif kind == CHAR_ASCII_NON_WORD:
         return _class_mask[CHAR_ASCII_WORD, width](values) ^ SIMD[.bool, width](

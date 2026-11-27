@@ -33,7 +33,8 @@ struct _CaptureOffsets[capture_count: Int](ImplicitlyCopyable):
 
 @fieldwise_init
 struct _CaptureParticipation(TrivialRegisterPassable):
-    """A match span plus one bit for each participating capture group."""
+    """Small-program participation payload; large programs use multiword sets.
+    """
 
     var span: _MatchSpan
     var groups: UInt64

@@ -109,7 +109,40 @@ def generate():
         "        return low",
         "    return -1", "",
     ])
-    return "\n".join(text)
+    result = "\n".join(text)
+    # ASCII rows and their members fit in tiny constant objects. Keeping
+    # them separate avoids repeatedly importing the full Unicode constants
+    # into the compile-time interpreter for large ASCII-heavy patterns.
+    assert [row >> 32 for row in rows[:52]] == list(range(65, 91)) + list(range(97, 123))
+    ascii_member_count = max(((row & 0xFFFFFFFF) >> 4) + (row & 15) for row in rows[:52])
+    small = [f"comptime _FOLD_ASCII_MEMBER_COUNT = {ascii_member_count}"]
+    for name, encoded, width in (
+        ("ROWS", "".join(f"{row >> 32:06X}{(row & 0xFFFFFFFF) >> 4:04X}{row & 15:X}" for row in rows[:52]), 110),
+        ("MEMBERS", "".join(f"{value:06X}" for value in members[:ascii_member_count]), 108),
+    ):
+        small += [f"comptime _FOLD_ASCII_{name} = StaticString("]
+        small += ['    "' + encoded[i:i+width] + '"' for i in range(0, len(encoded), width)]
+        small += [")", ""]
+    result = result.replace("def _fold_hex", "\n".join(small) + "\n\ndef _fold_hex", 1)
+    result = result.replace("    return _fold_hex(_FOLD_ROWS, index * 11, 6)",
+        "    if index < 52:\n        return 65 + index if index < 26 else 97 + index - 26\n    return _fold_hex(_FOLD_ROWS, index * 11, 6)")
+    result = result.replace("_fold_hex(_FOLD_ROWS, index * 11 + 6, 5)",
+        "_fold_hex(\n            _FOLD_ASCII_ROWS if index < 52 else _FOLD_ROWS, index * 11 + 6, 5\n        )")
+    result = result.replace("_fold_hex(_FOLD_MEMBERS, index * 6, 6)",
+        "_fold_hex(\n        _FOLD_ASCII_MEMBERS if index\n        < _FOLD_ASCII_MEMBER_COUNT else _FOLD_MEMBERS,\n        index * 6,\n        6,\n    )")
+    result = result.replace("    var low = 0\n", """    if value <= 65:
+        return 0
+    if value <= 90:
+        return value - 65
+    if value <= 97:
+        return 26
+    if value <= 122:
+        return 26 + value - 97
+    if value < 128:
+        return 52
+    var low = 52
+""", 1)
+    return result
 
 
 if __name__ == "__main__":

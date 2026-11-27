@@ -106,6 +106,7 @@ from ._count_literal import (
     _search_static_literal,
 )
 from ._scan import _scan_generic
+from ._large import _large_find, _large_count
 from ._search import (
     _all_infix_options,
     _count_long_word,
@@ -167,6 +168,8 @@ from ._utf8_runs import (
 
 @inline(.always)
 def _search_planned[regex: Regex](text: StringSpan) -> Bool:
+    comptime guard not regex.uses_table else:
+        return Bool(_large_find[regex](text, 0))
     comptime delimited = _literal_delimited_plan[regex]()
     comptime if delimited:
         return Bool(_find_literal_delimited[delimited.unsafe_value()](text))
@@ -274,6 +277,8 @@ def _search_planned[regex: Regex](text: StringSpan) -> Bool:
 
 @inline(.always)
 def _search_span_impl[regex: Regex](text: StringSpan) -> Bool:
+    comptime guard not regex.uses_table else:
+        return _search_planned[regex](text)
     comptime root = regex.nodes[regex.root]
     comptime if root.isa[LiteralNode]():
         comptime literal = root[LiteralNode]
@@ -605,6 +610,8 @@ def _count_literal_root[regex: Regex, sum_spans: Bool](text: StringSpan) -> Int:
 @inline(.always)
 def _count_impl[regex: Regex, sum_spans: Bool](text: StringSpan) -> Int:
     """Compute a match count or matched-byte checksum."""
+    comptime guard not regex.uses_table else:
+        return _large_count[regex, 1 if sum_spans else 0](text)
     comptime root = regex.nodes[regex.root]
     comptime if root.isa[LiteralNode]():
         return _count_literal_root[regex, sum_spans](text)

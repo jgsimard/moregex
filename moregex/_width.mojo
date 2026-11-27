@@ -68,7 +68,9 @@ def _semantic_fixed_width(
         case .CharClass(ref char_class):
             var kind = char_class.kind
             return -1 if (
-                kind == CHAR_UNICODE_DOT or kind == CHAR_UNICODE_DOTALL
+                kind == CHAR_UNICODE_DOT
+                or kind == CHAR_UNICODE_DOTALL
+                or kind >= 10
             ) else 1
         case .BracketClass(_):
             return 1
@@ -125,7 +127,9 @@ def _semantic_maximum_width(nodes: List[RegexNode], node_index: Int) -> Int:
         case .CharClass(ref char_class):
             var kind = char_class.kind
             return 4 if (
-                kind == CHAR_UNICODE_DOT or kind == CHAR_UNICODE_DOTALL
+                kind == CHAR_UNICODE_DOT
+                or kind == CHAR_UNICODE_DOTALL
+                or kind >= 10
             ) else 1
         case .BracketClass(_):
             return 1

@@ -4,6 +4,7 @@ from std.benchmark import keep
 from std.time import perf_counter_ns
 from moregex import (
     Regex,
+    RegexSet,
     count,
     count_spans,
     count_captures,
@@ -13,7 +14,7 @@ from moregex import (
 
 
 struct Config(Movable):
-    var pattern: String
+    var patterns: List[String]
     var model: String
     var haystack: String
     var case_insensitive: Bool
@@ -24,7 +25,7 @@ struct Config(Movable):
     var max_warmup_time: Int
 
     def __init__(out self):
-        self.pattern = ""
+        self.patterns = List[String]()
         self.model = ""
         self.haystack = ""
         self.case_insensitive = False
@@ -82,7 +83,7 @@ def read_config() raises -> Config:
             config.model = value^
         elif key == "pattern":
             patterns += 1
-            config.pattern = value^
+            config.patterns.append(value^)
         elif key == "haystack":
             haystacks += 1
             config.haystack = value^
@@ -100,8 +101,8 @@ def read_config() raises -> Config:
             config.max_warmup_time = natural(value)
         else:
             raise Error("unknown KLV key: " + key)
-    if patterns != 1 or haystacks != 1:
-        raise Error("expected exactly one pattern and one haystack")
+    if patterns < 1 or haystacks != 1:
+        raise Error("expected at least one pattern and exactly one haystack")
     if (
         config.model != "count"
         and config.model != "count-spans"
@@ -136,6 +137,39 @@ struct Sample(Copyable, Movable):
 
 
 def run[regex: Regex, model: Int](config: Config) raises:
+    var start = perf_counter_ns()
+    for _ in range(config.max_warmup_iters):
+        keep(execute_once[regex, model](config.haystack))
+        if perf_counter_ns() - start >= config.max_warmup_time:
+            break
+
+    var samples = List[Sample]()
+    start = perf_counter_ns()
+    for _ in range(config.max_iters):
+        var sample_start = perf_counter_ns()
+        var result = execute_once[regex, model](config.haystack)
+        var elapsed = perf_counter_ns() - sample_start
+        samples.append(Sample(Int(elapsed), result))
+        if perf_counter_ns() - start >= config.max_time:
+            break
+    # Parsing, warmup, sample allocation, and CSV output are outside each sample.
+    for sample in samples:
+        print(String(sample.duration) + "," + String(sample.count))
+
+
+@no_inline
+def execute_once[patterns: RegexSet, model: Int](text: String) raises -> Int:
+    keep(text)
+    comptime assert (
+        model == 0 or model == 1
+    ), "multi-pattern models support counts and spans"
+    comptime if model == 0:
+        return count[patterns](text)
+    else:
+        return count_spans[patterns](text)
+
+
+def run[regex: RegexSet, model: Int](config: Config) raises:
     var start = perf_counter_ns()
     for _ in range(config.max_warmup_iters):
         keep(execute_once[regex, model](config.haystack))

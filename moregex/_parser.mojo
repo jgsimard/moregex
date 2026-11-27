@@ -27,7 +27,6 @@ from ._ast import (
     LiteralNode,
     MAX_BRANCHES,
     MAX_CLASS_RANGES,
-    MAX_CAPTURE_GROUPS,
     MAX_SEQUENCE_ITEMS,
     OrNode,
     RegexNode,
@@ -36,8 +35,19 @@ from ._ast import (
     ZeroWidthNode,
 )
 
-from ._normalization import _append_range, _normalize_regex_ast
+from ._normalization import _append_range, _normalize_regex_ast, _chunk_nodes
 from ._unicode_casefold import _fold_row
+from ._unicode_properties import (
+    _UNICODE_WORD,
+    _UNICODE_DIGIT,
+    _UNICODE_SPACE,
+    _UNICODE_LETTER,
+    _append_property_ranges,
+)
+from ._unicode_predicates import (
+    ASSERT_UNICODE_BOUNDARY,
+    ASSERT_UNICODE_NON_BOUNDARY,
+)
 from ._unicode_classes import (
     _close_unicode_ranges,
     _complement_unicode_ranges,
@@ -81,7 +91,7 @@ def _append_class_kind_ranges(
     elif kind == CHAR_ASCII_WHITESPACE:
         _append_range(lows, highs, ord(" "), ord(" "))
         _append_range(lows, highs, ord("\t"), ord("\t"))
-        _append_range(lows, highs, ord("\n"), ord("\n"))
+        _append_range(lows, highs, 10, 12)
         _append_range(lows, highs, ord("\r"), ord("\r"))
     elif kind == CHAR_ASCII_NON_DIGIT:
         _append_range(lows, highs, 0, ord("0") - 1)
@@ -94,7 +104,6 @@ def _append_class_kind_ranges(
         _append_range(lows, highs, ord("z") + 1, 255)
     else:
         _append_range(lows, highs, 0, ord("\t") - 1)
-        _append_range(lows, highs, ord("\n") + 1, ord("\r") - 1)
         _append_range(lows, highs, ord("\r") + 1, ord(" ") - 1)
         _append_range(lows, highs, ord(" ") + 1, 255)
 
@@ -111,9 +120,17 @@ def _unicode_shorthand_ranges(
         positive = CHAR_ASCII_WHITESPACE
     var class_lows = List[Int]()
     var class_highs = List[Int]()
-    _append_class_kind_ranges(class_lows, class_highs, positive)
-    if folded:
-        _close_unicode_ranges(class_lows, class_highs)
+    _append_property_ranges(
+        _UNICODE_WORD if positive
+        == CHAR_ASCII_WORD else (
+            _UNICODE_DIGIT if positive == CHAR_ASCII_DIGIT else _UNICODE_SPACE
+        ),
+        class_lows,
+        class_highs,
+    )
+    # These pinned Unicode sets are already closed under simple folding.
+    # The generator checks that invariant against CaseFolding.txt.
+    _ = folded
     if positive != kind:
         _complement_unicode_ranges(class_lows, class_highs)
     for index in range(len(class_lows)):
@@ -237,7 +254,16 @@ struct _Parser(Movable):
         return ord("a") <= folded <= ord("z")
 
     def add_literal(mut self, ch: String) raises -> Int:
-        if self.unicode and self.case_insensitive and _fold_row(ord(ch)) >= 0:
+        if (
+            self.unicode
+            and self.case_insensitive
+            and (
+                ord(ch) >= 128
+                or (ord(ch) | 32) == ord("k")
+                or (ord(ch) | 32) == ord("s")
+            )
+            and _fold_row(ord(ch)) >= 0
+        ):
             var lows = List[Int]()
             var highs = List[Int]()
             _fold_literal_ranges(ord(ch), lows, highs)
@@ -257,13 +283,13 @@ struct _Parser(Movable):
 
     def parse_group(mut self) raises -> Int:
         """Parse a capturing-equivalent or inline-flag group after `(`."""
+        var enclosing_flags = self.flags()
         if self.peek_byte() != ord("?"):
             self.capture_count += 1
-            if self.capture_count > MAX_CAPTURE_GROUPS:
-                raise Error("too many capture groups")
             var capture_index = self.capture_count
             var child = self.parse_or()
             self.finish_group()
+            self.restore_flags(enclosing_flags)
             return self.add(
                 RegexNode.Capture(CaptureNode(child, capture_index))
             )
@@ -273,6 +299,7 @@ struct _Parser(Movable):
             _ = self.advance_byte()
             var child = self.parse_or()
             self.finish_group()
+            self.restore_flags(enclosing_flags)
             return child
 
         var old_flags = self.flags()
@@ -320,13 +347,7 @@ struct _Parser(Movable):
 
         if len(options) == 1:
             return options[0]
-        if len(options) > MAX_BRANCHES:
-            raise Error("too many alternation branches")
-
-        var values = StaticTuple[Int, MAX_BRANCHES]()
-        for i in range(len(options)):
-            values[i] = options[i]
-        return self.add(RegexNode.Or(OrNode(values, len(options))))
+        return _chunk_nodes(self.nodes, options, True)
 
     def parse_sequence(mut self) raises -> Int:
         var items = List[Int]()
@@ -340,13 +361,7 @@ struct _Parser(Movable):
             return self.add(RegexNode.Empty(EmptyNode()))
         if len(items) == 1:
             return items[0]
-        if len(items) > MAX_SEQUENCE_ITEMS:
-            raise Error("sequence is too long")
-
-        var values = StaticTuple[Int, MAX_SEQUENCE_ITEMS]()
-        for i in range(len(items)):
-            values[i] = items[i]
-        return self.add(RegexNode.Sequence(SequenceNode(values, len(items))))
+        return _chunk_nodes(self.nodes, items, False)
 
     def parse_repeat(mut self) raises -> Int:
         var child = self.parse_primary()
@@ -424,7 +439,46 @@ struct _Parser(Movable):
             return ord("\r")
         if escaped == ord("t"):
             return ord("\t")
+        if escaped == ord("v"):
+            return 11
+        if escaped == ord("f"):
+            return 12
         return escaped
+
+    def property_ranges(
+        mut self, mut lows: List[Int], mut highs: List[Int], negated: Bool
+    ) raises:
+        if not self.unicode or self.peek_byte() != ord("{"):
+            raise Error(
+                "Unicode properties require unicode=True and a braced property"
+                " name"
+            )
+        _ = self.advance_byte()
+        var name = String()
+        while self.peek_byte() >= 0 and self.peek_byte() != ord("}"):
+            name += self.advance_codepoint()
+        if self.peek_byte() != ord("}") or (name != "L" and name != "Letter"):
+            raise Error("unsupported Unicode property; supported: L, Letter")
+        _ = self.advance_byte()
+        var term_lows = List[Int]()
+        var term_highs = List[Int]()
+        _append_property_ranges(_UNICODE_LETTER, term_lows, term_highs)
+        if self.case_insensitive:
+            _close_unicode_ranges(term_lows, term_highs)
+        if negated:
+            _complement_unicode_ranges(term_lows, term_highs)
+        for i in range(len(term_lows)):
+            _append_range(lows, highs, term_lows[i], term_highs[i])
+
+    def parse_property(mut self, negated: Bool) raises -> Int:
+        var lows = List[Int]()
+        var highs = List[Int]()
+        self.property_ranges(lows, highs, negated)
+        if not self.case_insensitive:
+            return self.add(
+                RegexNode.CharClass(CharClassNode(17 if negated else 16))
+            )
+        return _lower_unicode_class(self.nodes, lows, highs)
 
     def parse_bracket_class(mut self) raises -> Int:
         # Opening '[' has already been consumed.
@@ -432,6 +486,23 @@ struct _Parser(Movable):
         if self.peek_byte() == ord("^"):
             negated = True
             _ = self.advance_byte()
+
+        if (
+            self.unicode
+            and self.peek_byte() == ord("\\")
+            and self.peek_byte_offset(2) == ord("]")
+        ):
+            var shorthand = _escaped_class_kind(self.peek_byte_offset(1))
+            if shorthand >= 0:
+                var positive = shorthand <= 3
+                var kind = (
+                    10 + shorthand - 1 if positive else 13 + shorthand - 7
+                )
+                if negated:
+                    kind += 3 if positive else -3
+                for _ in range(3):
+                    _ = self.advance_byte()
+                return self.add(RegexNode.CharClass(CharClassNode(kind)))
 
         var lows = List[Int]()
         var highs = List[Int]()
@@ -458,6 +529,9 @@ struct _Parser(Movable):
                         )
                     else:
                         _append_class_kind_ranges(lows, highs, class_kind)
+                    continue
+                if escaped == ord("p") or escaped == ord("P"):
+                    self.property_ranges(lows, highs, escaped == ord("P"))
                     continue
                 low = self.parse_escaped_byte(escaped)
             else:
@@ -524,7 +598,7 @@ struct _Parser(Movable):
         if len(lows) == 0:
             raise Error("empty bracket class")
         _ = self.advance_byte()
-        if (len(source_lows) if self.unicode else len(lows)) > MAX_CLASS_RANGES:
+        if not self.unicode and len(lows) > MAX_CLASS_RANGES:
             raise Error("too many bracket class ranges")
         if self.unicode:
             # Every term is already fold-closed, including negative shorthand
@@ -597,20 +671,32 @@ struct _Parser(Movable):
             var class_kind = _escaped_class_kind(ord(escaped))
             if class_kind >= 0:
                 if self.unicode:
-                    var lows = List[Int]()
-                    var highs = List[Int]()
-                    _unicode_shorthand_ranges(
-                        lows, highs, class_kind, self.case_insensitive
+                    return self.add(
+                        RegexNode.CharClass(
+                            CharClassNode(
+                                10 + class_kind - 1 if class_kind
+                                <= 3 else 13 + class_kind - 7
+                            )
+                        )
                     )
-                    return _lower_unicode_class(self.nodes, lows, highs)
                 return self.add(RegexNode.CharClass(CharClassNode(class_kind)))
+            if escaped == "p" or escaped == "P":
+                return self.parse_property(escaped == "P")
             if escaped == "b":
                 return self.add(
-                    RegexNode.ZeroWidth(ZeroWidthNode(ASSERT_WORD_BOUNDARY))
+                    RegexNode.ZeroWidth(
+                        ZeroWidthNode(
+                            ASSERT_UNICODE_BOUNDARY if self.unicode else ASSERT_WORD_BOUNDARY
+                        )
+                    )
                 )
             if escaped == "B":
                 return self.add(
-                    RegexNode.ZeroWidth(ZeroWidthNode(ASSERT_NON_WORD_BOUNDARY))
+                    RegexNode.ZeroWidth(
+                        ZeroWidthNode(
+                            ASSERT_UNICODE_NON_BOUNDARY if self.unicode else ASSERT_NON_WORD_BOUNDARY
+                        )
+                    )
                 )
             if escaped == "n":
                 return self.add(RegexNode.Literal(LiteralNode("\n")))
@@ -618,6 +704,10 @@ struct _Parser(Movable):
                 return self.add(RegexNode.Literal(LiteralNode("\r")))
             if escaped == "t":
                 return self.add(RegexNode.Literal(LiteralNode("\t")))
+            if escaped == "v":
+                return self.add(RegexNode.Literal(LiteralNode("\x0B")))
+            if escaped == "f":
+                return self.add(RegexNode.Literal(LiteralNode("\x0C")))
             return self.add_literal(String(escaped))
 
         if (

@@ -170,10 +170,10 @@ def test_unicode_negation_and_shorthands() raises:
     comptime not_sigma = Regex("[^Σ]+", unicode=True, case_insensitive=True)
     assert_false(matches[not_sigma]("ς"))
     comptime non_word = Regex("[\\W]+", unicode=True, case_insensitive=True)
-    assert_true(matches[non_word]("猫😀"))
+    assert_true(matches[non_word]("😀!"))
     assert_false(matches[non_word]("K"))
     comptime shorthand = Regex("\\W+", unicode=True, case_insensitive=True)
-    assert_true(matches[shorthand]("猫😀"))
+    assert_true(matches[shorthand]("😀!"))
     assert_false(matches[shorthand]("ſ"))
     comptime any_scalar = Regex("[\\s\\S]", unicode=True)
     assert_equal(count[any_scalar]("A\n猫😀"), 4)
@@ -259,6 +259,40 @@ def test_byte_mode_is_unchanged() raises:
     comptime byte_classes = Regex("[\\xC3][\\x80-\\x96]")
     assert_true(matches[byte_classes]("À"))
     assert_true(matches[byte_classes]("Ö"))
+
+
+def test_unicode_shorthands_properties_and_boundaries() raises:
+    comptime words = Regex("\\b\\w+\\b", unicode=True)
+    assert_equal(count[words]("Hello мир 猫 ١٢３ 😀"), 4)
+    assert_equal(count_spans[words]("Hello мир 猫 ١٢３ 😀"), 21)
+    assert_true(matches[Regex("\\w+", unicode=True)]("á‿‌猫١"))
+    assert_false(matches[Regex("\\w+")]("猫"))
+    comptime digits = Regex("\\d+", unicode=True)
+    assert_true(matches[digits]("١２𑃰"))
+    assert_false(matches[digits]("²Ⅳ"))
+    comptime spaces = Regex("\\s+", unicode=True)
+    assert_true(matches[spaces]("\t\n\x0B\x0C\r \u0085\u00A0\u2007\u202F"))
+    assert_false(matches[Regex("\\s+")]("\u00A0"))
+    assert_true(matches[Regex("[\\W]+", unicode=True)]("😀!"))
+    assert_false(matches[Regex("[\\W]+", unicode=True)]("猫"))
+    assert_true(matches[Regex("[^\\W]+", unicode=True)]("猫١"))
+    comptime letters = Regex("\\p{L}{2,4}", unicode=True)
+    assert_equal(count[letters]("ab Шерлок 123 猫猫"), 4)
+    assert_true(matches[Regex("\\p{Letter}+", unicode=True)]("猫Ш𐐀"))
+    assert_true(matches[Regex("\\P{L}+", unicode=True)]("123😀"))
+    assert_false(matches[Regex("\\p{L}+", unicode=True)]("́"))
+    comptime boundary = Regex("\\b", unicode=True)
+    comptime non_boundary = Regex("\\B", unicode=True)
+    assert_equal(count[boundary]("猫"), 2)
+    assert_equal(count[non_boundary]("猫猫"), 1)
+    assert_equal(count[non_boundary]("😀"), 2)
+    # No Unicode assertion may split a scalar, even when both sides would
+    # otherwise look like non-word bytes.
+    from moregex._unicode_predicates import _unicode_boundary
+
+    for offset in range(1, 4):
+        assert_false(_unicode_boundary("😀", offset, False))
+        assert_false(_unicode_boundary("😀", offset, True))
 
 
 def run_tests[_discovery: Bool = True]() raises:

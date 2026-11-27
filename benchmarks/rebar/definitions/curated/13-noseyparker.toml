@@ -59,7 +59,7 @@ count = [
   { engine = 'hyperscan', count = 241 },
   { engine = '.*', count = 55 },
 ]
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 * `d/.*/std-regex` is omitted becasue it times out.
 * `dotnet/compiled` is omitted because it times out.
@@ -86,7 +86,7 @@ count = [
   { engine = 'hyperscan', count = 241 },
   { engine = '.*', count = 55 },
 ]
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 Only `hyperscan` and `rust/regex` are included because they are the only
 regex engines to support multi-pattern regexes. (Note that the `regex` crate

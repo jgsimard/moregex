@@ -37,6 +37,7 @@ from ._nfa import (
     _nfa_match_captures_at,
 )
 from ._syntax import Regex
+from ._large import _large_find
 from ._delimited import _find_literal_delimited, _literal_delimited_plan
 
 
@@ -220,7 +221,7 @@ def _is_delimited_capture_field[
 
 
 def _is_delimited_capture_sequence[regex: Regex, root: SequenceNode]() -> Bool:
-    comptime if root.count != 2 * regex.capture_count + 1:
+    comptime guard root.count == 2 * regex.capture_count + 1 else:
         return False
     comptime if not _is_exact_assertion[
         regex.nodes, root.items[0], ASSERT_INPUT_START
@@ -694,7 +695,7 @@ def _is_delimited_capture_record_with_optional_tail[regex: Regex]() -> Bool:
     comptime guard root_node.isa[SequenceNode]() else:
         return False
     comptime root = root_node[SequenceNode]
-    comptime if root.count != 2 * regex.capture_count:
+    comptime guard root.count == 2 * regex.capture_count else:
         return False
     comptime if not _is_exact_assertion[
         regex.nodes, root.items[0], ASSERT_INPUT_START
@@ -1211,6 +1212,18 @@ def find_span[
     var search_start = max(0, start)
     if search_start > text.byte_length():
         return None
+    comptime guard not regex.uses_table else:
+        var found = _large_find[regex, True](text, search_start)
+        if not found:
+            return None
+        var starts = StaticTuple[Int, regex.capture_count + 1]()
+        var ends = StaticTuple[Int, regex.capture_count + 1]()
+        starts[0] = found.unsafe_value().span.start
+        ends[0] = found.unsafe_value().span.end
+        for group in range(regex.capture_count):
+            starts[group + 1] = found.unsafe_value().payload[2 * group]
+            ends[group + 1] = found.unsafe_value().payload[2 * group + 1]
+        return RegexMatch[regex.capture_count](starts, ends)
     comptime delimited = _literal_delimited_plan[regex]()
     comptime if delimited:
         comptime plan = delimited.unsafe_value()
@@ -1326,3 +1339,48 @@ def finditer[
 ](text: String) -> List[RegexMatch[regex.capture_count]]:
     """Compatibility alias for findall."""
     return findall[regex](text)
+
+
+from ._set import RegexSet, PatternMatch, _set_find
+
+
+def find_span[
+    patterns: RegexSet
+](text: StringSpan, start: Int = 0) -> Optional[PatternMatch]:
+    return _set_find[patterns](text, start)
+
+
+def find[
+    patterns: RegexSet
+](text: String, start: Int = 0) -> Optional[PatternMatch]:
+    return _set_find[patterns](text, start)
+
+
+def findall_span[patterns: RegexSet](text: StringSpan) -> List[PatternMatch]:
+    var result = List[PatternMatch]()
+    var start = 0
+    var last_end = -1
+    while start <= text.byte_length():
+        var next = _set_find[patterns](text, start)
+        if not next:
+            break
+        var found = next.unsafe_value()
+        if found.start() == found.end() and found.end() == last_end:
+            start = found.end() + 1
+            continue
+        result.append(found)
+        last_end = found.end()
+        start = found.end() if found.end() > found.start() else found.end() + 1
+    return result^
+
+
+def findall[patterns: RegexSet](text: String) -> List[PatternMatch]:
+    return findall_span[patterns](text)
+
+
+def finditer_span[patterns: RegexSet](text: StringSpan) -> List[PatternMatch]:
+    return findall_span[patterns](text)
+
+
+def finditer[patterns: RegexSet](text: String) -> List[PatternMatch]:
+    return findall_span[patterns](text)

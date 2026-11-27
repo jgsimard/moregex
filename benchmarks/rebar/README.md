@@ -10,30 +10,26 @@ participation changes. Every case runs against rebar's official Rust runner.
 | --- | ---: | ---: |
 | `01-literal` | 5 | 5 |
 | `02-literal-alternate` | 5 | 5 |
-| `03-date` | 4 | 0 |
+| `03-date` | 4 | 2 |
 | `04-ruff-noqa` | 3 | 2 |
-| `05-lexer-veryl` | 3 | 0 |
+| `05-lexer-veryl` | 3 | 2 |
 | `06-cloud-flare-redos` | 3 | 3 |
 | `07-unicode-character-data` | 2 | 1 |
-| `08-words` | 4 | 2 |
+| `08-words` | 4 | 4 |
 | `09-aws-keys` | 4 | 2 |
-| `10-bounded-repeat` | 6 | 3 |
+| `10-bounded-repeat` | 6 | 4 |
 | `11-unstructured-to-json` | 2 | 1 |
-| `12-dictionary` | 4 | 0 |
-| `13-noseyparker` | 4 | 0 |
+| `12-dictionary` | 4 | 2 |
+| `13-noseyparker` | 4 | 2 |
 | `14-quadratic` | 3 | 3 |
-| **Total** | **52** | **27** |
+| **Total** | **52** | **38** |
 
 The original curated set contains 38 matching cases and 14 compilation cases.
-Moregex currently runs 27 matching cases. Its 25 unsupported engine/case pairs
-are listed with reasons in `unsupported.toml`, printed by the commands, and
-recorded in result metadata. Rebar displays a missing result for them.
-
-Unsupported capabilities are runtime regex compilation (moregex specializes
-patterns during Mojo compilation), Unicode properties and word classes, multiple
-patterns, and patterns exceeding its capture or alternation limits. Original
-patterns are retained in every case; captures are not stripped, dictionaries
-are not reduced, and multi-pattern searches are not combined into alternatives.
+Moregex runs all 38 matching cases. The 14 runtime-compilation cases are
+intentionally excluded: patterns are specialized during Mojo compilation.
+These exclusions are listed in `unsupported.toml` and result metadata.
+Rust runs all 52 cases. Original captures, dictionaries, and ordered pattern
+lists are preserved.
 
 From the repository root, with Git, Cargo, and Pixi installed:
 
@@ -54,9 +50,17 @@ live under the ignored `build/` directory. The upstream Cargo lockfiles pin the
 harness and official Rust runner dependencies (Rust regex 1.12.4); `pixi.lock`
 pins Mojo. Setup is safe to rerun after an interrupted download.
 
-The native runner is reused when its source fingerprint, prepared patterns, and
-compiler version match. Changed sources or patterns trigger a rebuild before
-measurement; dataset fidelity is verified on every run.
+Each specialization has a cached native binary, keyed by library and runner
+sources, the ordered pattern list, flags, model, and compiler version. Compiling
+specializations independently bounds Mojo's compile-time interpreter memory.
+`bench` builds the selected specializations for one group, measures that group,
+and prints its results before starting the next. Dataset fidelity is verified
+on every run. `bench-check` prepares every matching specialization.
+
+A Python dispatcher routes each unchanged KLV request to its prepared native
+binary. Dispatch and process startup occur outside the native matching timer.
+The test-only Rust oracle checks pattern IDs, byte spans, ordering, and Unicode
+sets against the pinned Rust implementation; it is not a moregex execution backend.
 
 The defaults remain **20 ms warmup and 50 ms measurement** per engine/case.
 These are quick comparisons; small differences can be noise. To use rebar's
@@ -90,7 +94,8 @@ The driver obtains file-based patterns through rebar's own KLV output.
 
 `bench-check` compares rebar's materialized KLV inputs for all 52 cases against
 its original suite, including cases unsupported by moregex. It also checks
-matching model semantics and every supported engine/case's expected result.
+matching model semantics, Unicode table equivalence, differential pattern-ID
+and span scenarios, and all 90 engine/case expected results.
 
 Results overwrite `build/rebar/results.csv`. `results.metadata.json` records
 machine and compiler details, source fingerprints, upstream definition and data
@@ -131,4 +136,4 @@ different operation. Never interpret those missing results as zero compile cost.
 Copy its definition under `definitions/`, preserving its upstream relative path
 and every field except engine lists. Declare unsupported engine/case pairs in
 `unsupported.toml`. The driver verifies sources and generates specializations
-for each supported `(pattern, case-insensitive, unicode, model)` combination.
+for each supported `(ordered patterns, case-insensitive, unicode, model)` combination.

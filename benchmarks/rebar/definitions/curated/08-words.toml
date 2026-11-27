@@ -65,7 +65,7 @@ count = [
   { engine = 'perl', count = 53_960 },
   { engine = '.*', count = 107_391 },
 ]
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 `rust/regex/lite`, `regress`, `re2` and `go/regexp` are excluded because `\w`
 is not Unicode aware. `hyperscan` is exclude because it doesn't support a
@@ -110,7 +110,7 @@ count = [
   { engine = 'perl', count = 2747 },
   { engine = '.*', count = 5481 },
 ]
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 `rust/regex/lite`, `regress`, `re2` and `go/regexp` are excluded because `\w`
 is not Unicode aware. `hyperscan` is exclude because it doesn't support a

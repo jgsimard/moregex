@@ -15,6 +15,8 @@ import test.test_result_foundations as test_result_foundations
 import test.test_simd_equivalence as test_simd_equivalence
 import test.test_syntax as test_syntax
 import test.test_unicode as test_unicode
+import test.test_large as test_large
+import test.test_sets as test_sets
 
 
 def main() raises:
@@ -56,4 +58,8 @@ def main() raises:
         tests.run("test/test_syntax.mojo", test_syntax.run_tests[True])
     comptime if module_selected["test_unicode"]():
         tests.run("test/test_unicode.mojo", test_unicode.run_tests[True])
+    comptime if module_selected["test_large"]():
+        tests.run("test/test_large.mojo", test_large.run_tests[True])
+    comptime if module_selected["test_sets"]():
+        tests.run("test/test_sets.mojo", test_sets.run_tests[True])
     tests^.finish()

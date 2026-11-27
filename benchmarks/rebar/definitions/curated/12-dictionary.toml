@@ -108,7 +108,7 @@ name = "single"
 regex = { path = "dictionary/english/length-15.txt", literal = true, per-line = "alternate" }
 haystack = { path = "opensubtitles/en-medium.txt" }
 count = 1
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 `dotnet/nobacktrack` is omitted because the regex is too large.
 
@@ -123,7 +123,7 @@ name = "multi"
 regex = { path = "dictionary/english/length-15.txt", literal = true, per-line = "pattern" }
 haystack = { path = "opensubtitles/en-medium.txt" }
 count = 1
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 Only `hyperscan` and `rust/regex` are included because they are the only regex
 engines to support multi-pattern regexes. (Note that the `regex` crate API

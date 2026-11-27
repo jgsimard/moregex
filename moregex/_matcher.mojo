@@ -8,6 +8,7 @@ from ._ast import (
     RepeatNode,
 )
 from ._syntax import Regex, _static_source_is_root_literal
+from ._large import _large_matches
 from ._common import (
     _match_literal,
     _matches_class_run,
@@ -21,6 +22,8 @@ from ._delimited import _literal_delimited_plan, _matches_literal_delimited
 
 @inline(.always)
 def _matches_span_impl[regex: Regex](text: StringSpan) -> Bool:
+    comptime guard not regex.uses_table else:
+        return _large_matches[regex](text)
     comptime delimited = _literal_delimited_plan[regex]()
     comptime if delimited:
         return _matches_literal_delimited[delimited.unsafe_value()](text)

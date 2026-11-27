@@ -5,7 +5,7 @@ from std.os import abort
 from ._ast import LiteralNode, RegexNode
 from ._parser import _Parser
 from ._normalization import _append_without_captures
-from ._semantics import _semantics_supported
+from ._program_size import _program_states, MAX_PROGRAM_STATES, _uses_table
 
 
 struct Regex(ImplicitlyCopyable):
@@ -21,6 +21,7 @@ struct Regex(ImplicitlyCopyable):
     var has_static_source: Bool
     var capture_root: Int
     var capture_count: Int
+    var uses_table: Bool
 
     def _parse(
         mut self,
@@ -32,6 +33,7 @@ struct Regex(ImplicitlyCopyable):
         try:
             var parsed_root = parser.parse()
             self.capture_count = parser.capture_count
+            self.uses_table = _uses_table(parser.nodes, self.capture_count)
             if self.capture_count > 0:
                 self.capture_root = parsed_root
                 # Preserve capture-bearing nodes as the arena prefix and append
@@ -45,11 +47,11 @@ struct Regex(ImplicitlyCopyable):
                 self.capture_root = parsed_root
                 self.root = parsed_root
                 self.nodes = parser.nodes.copy()
-            if not _semantics_supported(self.nodes, self.root):
-                raise Error(
-                    "pattern requires ordered NFA semantics beyond the "
-                    "configured compile-time expansion limit"
-                )
+            if (
+                _program_states(self.nodes, self.capture_root)
+                > MAX_PROGRAM_STATES
+            ):
+                raise Error("compiled regex exceeds the 100 MiB program budget")
         except error:
             abort(String(t"invalid regex '{parser.pattern}': {error}"))
 
@@ -67,6 +69,7 @@ struct Regex(ImplicitlyCopyable):
         self.has_static_source = has_static_source
         self.capture_root = 0
         self.capture_count = 0
+        self.uses_table = False
         self._parse(pattern, case_insensitive, unicode)
 
     def __init__(
@@ -115,6 +118,7 @@ struct Regex(ImplicitlyCopyable):
         self.has_static_source = copy.has_static_source
         self.capture_root = copy.capture_root
         self.capture_count = copy.capture_count
+        self.uses_table = copy.uses_table
 
     def __init__(out self, *, deinit move: Self):
         self.nodes = move.nodes^
@@ -123,6 +127,7 @@ struct Regex(ImplicitlyCopyable):
         self.has_static_source = move.has_static_source
         self.capture_root = move.capture_root
         self.capture_count = move.capture_count
+        self.uses_table = move.uses_table
 
 
 def _static_source_is_root_literal[regex: Regex]() -> Bool:
