@@ -19,6 +19,7 @@ import test.test_large as test_large
 import test.test_sets as test_sets
 import test.test_capture_prefilter as test_capture_prefilter
 import test.test_unicode_runs as test_unicode_runs
+import test.test_trie_tables as test_trie_tables
 
 
 def main() raises:
@@ -72,5 +73,9 @@ def main() raises:
     comptime if module_selected["test_unicode_runs"]():
         tests.run(
             "test/test_unicode_runs.mojo", test_unicode_runs.run_tests[True]
+        )
+    comptime if module_selected["test_trie_tables"]():
+        tests.run(
+            "test/test_trie_tables.mojo", test_trie_tables.run_tests[True]
         )
     tests^.finish()
