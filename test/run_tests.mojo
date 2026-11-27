@@ -18,6 +18,7 @@ import test.test_unicode as test_unicode
 import test.test_large as test_large
 import test.test_sets as test_sets
 import test.test_capture_prefilter as test_capture_prefilter
+import test.test_unicode_runs as test_unicode_runs
 
 
 def main() raises:
@@ -67,5 +68,9 @@ def main() raises:
         tests.run(
             "test/test_capture_prefilter.mojo",
             test_capture_prefilter.run_tests[True],
+        )
+    comptime if module_selected["test_unicode_runs"]():
+        tests.run(
+            "test/test_unicode_runs.mojo", test_unicode_runs.run_tests[True]
         )
     tests^.finish()

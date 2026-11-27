@@ -11,6 +11,7 @@ from ._ast import (
     SequenceNode,
 )
 from ._syntax import Regex, _static_source_is_root_literal
+from ._unicode_runs import _unicode_run_plan, _count_unicode_runs
 
 from ._common import (
     CLASS_TAIL_SIMD_WIDTH,
@@ -328,6 +329,9 @@ def _count_nfa[regex: Regex, sum_spans: Bool](text: StringSpan) -> Int:
 
 @inline(.always)
 def _count_planned[regex: Regex, sum_spans: Bool](text: StringSpan) -> Int:
+    comptime unicode_run = _unicode_run_plan(regex.nodes, regex.root)
+    comptime guard not unicode_run else:
+        return _count_unicode_runs[unicode_run.unsafe_value(), sum_spans](text)
     comptime delimited = _literal_delimited_plan[regex]()
     comptime if delimited:
         return _count_literal_delimited[delimited.unsafe_value(), sum_spans](
@@ -610,6 +614,9 @@ def _count_literal_root[regex: Regex, sum_spans: Bool](text: StringSpan) -> Int:
 @inline(.always)
 def _count_impl[regex: Regex, sum_spans: Bool](text: StringSpan) -> Int:
     """Compute a match count or matched-byte checksum."""
+    comptime unicode_run = _unicode_run_plan(regex.nodes, regex.root)
+    comptime guard not unicode_run else:
+        return _count_unicode_runs[unicode_run.unsafe_value(), sum_spans](text)
     comptime guard not regex.uses_table else:
         return _large_count[regex, 1 if sum_spans else 0](text)
     comptime root = regex.nodes[regex.root]
