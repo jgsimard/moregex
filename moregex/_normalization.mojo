@@ -25,6 +25,15 @@ def _append_range(
 ):
     if low > high:
         return
+    # Unicode property tables arrive sorted. Append or merge the last range
+    # directly instead of copying the complete accumulated set on every row.
+    if len(lows) == 0 or low > highs[len(highs) - 1] + 1:
+        lows.append(low)
+        highs.append(high)
+        return
+    if low >= lows[len(lows) - 1]:
+        highs[len(highs) - 1] = max(highs[len(highs) - 1], high)
+        return
     var result_lows = List[Int]()
     var result_highs = List[Int]()
     var inserted = False

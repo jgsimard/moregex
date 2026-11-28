@@ -17,6 +17,7 @@ from ._trie import (
     _trie_program,
     _trie_find,
     _trie_count,
+    _trie_prepared_count,
     _trie_full,
 )
 
@@ -37,8 +38,8 @@ def _large_count[regex: Regex, mode: Int](text: StringSpan) -> Int:
         regex.nodes, regex.root
     ):
         comptime values = _literal_values(regex)
-        return _trie_count[mode == 1](
-            _trie_program[values, _literal_ids(values)](), text
+        return _trie_prepared_count[values, _literal_ids(values), mode == 1](
+            text
         )
     else:
         comptime guard mode != 2 else:

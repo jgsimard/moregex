@@ -354,3 +354,43 @@ def _count_cached[
             if result:
                 return result.unsafe_value()
     return _table_count[mode](program, text, captures)
+
+
+@inline(.always)
+def _dfa_anchored_end(
+    program: _TableProgram, text: StringSpan, start: Int, mut cache: _DfaCache
+) -> Optional[Int]:
+    """Return an anchored match end, -1 for no match, None on cache exhaustion.
+
+    All threads start at `start`, so provenance registers need not be copied.
+    The caller owns a cache for this program and may reuse its transitions.
+    """
+    if start > text.byte_length():
+        return -1
+    var position = start
+    var state_id = 0
+    var end = -1
+    while True:
+        var seed = position == start
+        var key = (
+            (UInt64(state_id) << 24)
+            | _dfa_symbol(program, text, position)
+            | (UInt64(seed) << 23)
+        )
+        var entry = _dfa_lookup(cache, key)
+        if entry < 0:
+            entry = _dfa_build_transition(
+                program, text, position, state_id, seed, key, cache
+            )
+            if entry < 0:
+                return None
+        var transition = cache.transitions[entry]
+        if transition.match_source != -2:
+            end = position
+        if (
+            cache.states[transition.target].count == 0
+            or position == text.byte_length()
+        ):
+            return end
+        state_id = transition.target
+        position += 1

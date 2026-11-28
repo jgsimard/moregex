@@ -4,8 +4,80 @@ from std.os import abort
 
 from ._ast import LiteralNode, RegexNode
 from ._parser import _Parser
-from ._normalization import _append_without_captures
+from ._normalization import (
+    _append_without_captures,
+    _chunk_nodes,
+    _normalize_regex_ast,
+)
 from ._program_size import _program_states, MAX_PROGRAM_STATES, _uses_table
+
+
+def _literal_syntax_mask(offset: Int) -> UInt64:
+    var mask = UInt64(0)
+    for byte in "$()*+.?[\\]^{|}".as_bytes():
+        if offset <= Int(byte) < offset + 64:
+            mask |= UInt64(1) << UInt64(Int(byte) - offset)
+    return mask
+
+
+comptime _LITERAL_META_LOW = _literal_syntax_mask(0)
+comptime _LITERAL_META_HIGH = _literal_syntax_mask(64)
+
+
+def _plain_literal(pattern: String) -> Bool:
+    if pattern.byte_length() == 0:
+        return False
+    for byte in pattern.as_bytes():
+        if byte < 128:
+            var mask = _LITERAL_META_LOW if byte < 64 else _LITERAL_META_HIGH
+            if mask & (UInt64(1) << UInt64(Int(byte) & 63)):
+                return False
+    return True
+
+
+def _plain_alternatives(pattern: String) -> Optional[List[String]]:
+    # Recognize literal alternatives, optionally enclosed in noncapturing
+    # groups. Every other syntax form stays with the general parser.
+    var values = List[String]()
+    var position = 0
+    var length = pattern.byte_length()
+    while position < length:
+        var wrapped = (
+            position + 3 <= length
+            and pattern.as_bytes()[position] == UInt8(ord("("))
+            and pattern.as_bytes()[position + 1] == UInt8(ord("?"))
+            and pattern.as_bytes()[position + 2] == UInt8(ord(":"))
+        )
+        if wrapped:
+            position += 3
+        var begin = position
+        while position < length:
+            var byte = Int(pattern.as_bytes()[position])
+            if byte < 128:
+                var mask = (
+                    _LITERAL_META_LOW if byte < 64 else _LITERAL_META_HIGH
+                )
+                if mask & (UInt64(1) << UInt64(byte & 63)):
+                    break
+            position += 1
+        if position == begin:
+            return None
+        var end = position
+        if wrapped:
+            if position == length or pattern.as_bytes()[position] != UInt8(
+                ord(")")
+            ):
+                return None
+            position += 1
+        if position < length and pattern.as_bytes()[position] != UInt8(
+            ord("|")
+        ):
+            return None
+        values.append(String(pattern[byte=begin:end]))
+        if position == length:
+            return values^
+        position += 1
+    return None
 
 
 struct Regex(ImplicitlyCopyable):
@@ -29,6 +101,44 @@ struct Regex(ImplicitlyCopyable):
         case_insensitive: Bool,
         unicode: Bool,
     ):
+        # A case-sensitive literal already has its final AST representation.
+        # Keep syntax, folding and empty patterns on the general parser path.
+        if not case_insensitive and _plain_literal(pattern):
+            if pattern.byte_length() > MAX_PROGRAM_STATES:
+                abort(
+                    String(
+                        t"invalid regex '{pattern}': compiled regex exceeds the"
+                        t" 100 MiB program budget"
+                    )
+                )
+            self.nodes.append(RegexNode.Literal(LiteralNode(pattern)))
+            self.root = 0
+            self.capture_root = 0
+            self.capture_count = 0
+            self.uses_table = False
+            return
+        if not case_insensitive:
+            var values = _plain_alternatives(pattern)
+            if values:
+                var options = List[Int]()
+                for value in values.unsafe_value():
+                    options.append(len(self.nodes))
+                    self.nodes.append(RegexNode.Literal(LiteralNode(value)))
+                var root = _chunk_nodes(self.nodes, options, True)
+                # Apply the same normalization as the full parser, including
+                # Cartesian alternatives and Unicode byte-class lowering.
+                self.root = _normalize_regex_ast(self.nodes, root, unicode)
+                self.capture_root = self.root
+                self.capture_count = 0
+                self.uses_table = _uses_table(self.nodes, 0)
+                if _program_states(self.nodes, self.root) > MAX_PROGRAM_STATES:
+                    abort(
+                        String(
+                            t"invalid regex '{pattern}': compiled regex exceeds"
+                            t" the 100 MiB program budget"
+                        )
+                    )
+                return
         var parser = _Parser(pattern, case_insensitive, unicode)
         try:
             var parsed_root = parser.parse()
@@ -46,14 +156,16 @@ struct Regex(ImplicitlyCopyable):
             else:
                 self.capture_root = parsed_root
                 self.root = parsed_root
-                self.nodes = parser.nodes.copy()
+                var parsed_nodes = parser.nodes^
+                parser.nodes = self.nodes^
+                self.nodes = parsed_nodes^
             if (
                 _program_states(self.nodes, self.capture_root)
                 > MAX_PROGRAM_STATES
             ):
                 raise Error("compiled regex exceeds the 100 MiB program budget")
         except error:
-            abort(String(t"invalid regex '{parser.pattern}': {error}"))
+            abort(String(t"invalid regex '{pattern}': {error}"))
 
     def __init__(
         out self,

@@ -2,8 +2,13 @@
 
 from std.testing import TestSuite, assert_equal, assert_true, assert_false
 from moregex import Regex, RegexSet, count, count_spans
-from moregex._table import _table_program, _table_count
-from moregex._dfa import _dfa_count, _count_cached
+from moregex._table import (
+    _table_program,
+    _table_count,
+    _table_find,
+    _TableWorkspace,
+)
+from moregex._dfa import _dfa_count, _count_cached, _DfaCache, _dfa_anchored_end
 from moregex._set import _analyze_set, _set_build, _set_table
 
 
@@ -115,6 +120,67 @@ def test_bounded_cache_falls_back_after_partial_results() raises:
     assert_equal(_count_cached[1, 2, 64, 4096](program, text), 4165)
     assert_equal(count[regex](text), 4101)
     assert_equal(count_spans[regex](text), 4165)
+
+
+def check_anchored_cache[pattern: String, unicode: Bool = False]() raises:
+    var program = _table_program[Regex(pattern, unicode=unicode)]()
+    var cache = _DfaCache(program.state_count, 2048, 16384, 524288)
+    var work = _TableWorkspace(program.state_count, 0)
+    # Reuse across input positions and texts to expose missing context keys.
+    for text in List[String](
+        "",
+        "a",
+        "ababa z aaaz",
+        "a\nz\n",
+        "bbbaaab",
+        "αβ я猫😀_١!",
+        "á‿‌猫١ 😀",
+        "\t\r\n",
+        __list_literal__=None,
+    ):
+        for start in range(text.byte_length() + 2):
+            var expected = _table_find[0](program, text, start, work, True)
+            var actual = _dfa_anchored_end(program, text, start, cache)
+            assert_true(Bool(actual))
+            assert_equal(
+                actual.unsafe_value(),
+                expected.unsafe_value().span.end if expected else -1,
+            )
+
+
+def test_anchored_cache_priorities_and_unicode_context() raises:
+    comptime patterns = [
+        "a|ab",
+        "ab|a",
+        "a.*?z",
+        "a.*z",
+        "(?:ab|a){1,3}",
+        "a*ab|b",
+        "a*",
+        "",
+        "\\b\\w+\\b",
+        "\\B\\w+\\B",
+        "(?m)^\\w+$",
+        "\\s+$",
+        "^a.*?z$",
+        "\\b\\p{L}+\\b|\\d+",
+        "\\w*|😀",
+        "\\b|\\B",
+        "(?m)^|$",
+    ]
+    comptime for pattern in patterns:
+        check_anchored_cache[pattern, True]()
+
+
+def test_anchored_cache_exhaustion_returns_no_partial_match() raises:
+    var program = _table_program[Regex("a{65}|ab|b")]()
+    var states = _DfaCache(program.state_count, 1, 16384, 524288)
+    var transitions = _DfaCache(program.state_count, 2048, 1, 524288)
+    var data = _DfaCache(program.state_count, 2048, 16384, 1)
+    var text = "a" * 65
+    assert_false(Bool(_dfa_anchored_end(program, text, 0, states)))
+    assert_false(Bool(_dfa_anchored_end(program, text, 0, transitions)))
+    assert_false(Bool(_dfa_anchored_end(program, text, 0, data)))
 
 
 def run_tests[_discovery: Bool = True]() raises:

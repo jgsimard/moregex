@@ -72,89 +72,60 @@ def _all_captures_mandatory[regex: Regex]() -> Bool:
     return True
 
 
-def _constant_capture_participation_sequence[
-    nodes: List[RegexNode], sequence: SequenceNode, item: Int
-]() -> Int:
-    """Return the participating capture count, or -1 when it can vary."""
-    comptime guard item != sequence.count else:
-        return 0
-    comptime head = _constant_capture_participation[
-        nodes, sequence.items[item]
-    ]()
-    comptime tail = _constant_capture_participation_sequence[
-        nodes, sequence, item + 1
-    ]()
-    comptime if head < 0 or tail < 0:
-        return -1
-    return head + tail
-
-
-def _constant_capture_participation_alternation[
-    nodes: List[RegexNode], alternation: OrNode
-]() -> Int:
-    """Return a common alternative capture count, or -1 when it varies."""
-    comptime guard alternation.count != 0 else:
-        return 0
-    comptime expected = _constant_capture_participation[
-        nodes, alternation.options[0]
-    ]()
-    comptime if expected < 0:
-        return -1
-    comptime for option in range(1, alternation.count):
-        comptime actual = _constant_capture_participation[
-            nodes, alternation.options[option]
-        ]()
-        comptime if actual != expected:
-            return -1
-    return expected
-
-
-def _constant_capture_participation[
+def _fixed_capture_participation(
     nodes: List[RegexNode], node_index: Int
-]() -> Int:
-    """Return captures participating in every match, independent of identity.
-
-    A negative result means that the count can vary. A repeated branch with
-    captures is conservative: different iterations may populate different
-    groups even when each iteration has the same capture count.
-    """
-    comptime node = nodes[node_index]
-    comptime match node:
+) -> Int:
+    # Traverse data at compile time instead of elaborating a template per node.
+    ref node = nodes[node_index]
+    match node:
         case .Empty(_) | .Literal(_) | .CharClass(_) | .BracketClass(
             _
         ) | .ZeroWidth(_):
             return 0
-        case .Or(alternation):
-            return _constant_capture_participation_alternation[
-                nodes, alternation
-            ]()
-        case .Repeat(repeat):
-            comptime child = _constant_capture_participation[
-                nodes, repeat.child
-            ]()
-            comptime if repeat.maximum == 0 or child == 0:
+        case .Capture(ref capture):
+            var child = _fixed_capture_participation(nodes, capture.child)
+            return child + 1 if child >= 0 else -1
+        case .Sequence(ref sequence):
+            var total = 0
+            for i in range(sequence.count):
+                var child = _fixed_capture_participation(
+                    nodes, sequence.items[i]
+                )
+                if child < 0:
+                    return -1
+                total += child
+            return total
+        case .Or(ref choices):
+            if choices.count == 0:
                 return 0
-            comptime if repeat.minimum == 0 or repeat.maximum != 1 or child < 0:
+            var expected = _fixed_capture_participation(
+                nodes, choices.options[0]
+            )
+            if expected < 0:
+                return -1
+            for i in range(1, choices.count):
+                if (
+                    _fixed_capture_participation(nodes, choices.options[i])
+                    != expected
+                ):
+                    return -1
+            return expected
+        case .Repeat(ref repeat):
+            if repeat.maximum == 0:
+                return 0
+            var child = _fixed_capture_participation(nodes, repeat.child)
+            if child == 0:
+                return 0
+            if repeat.minimum == 0 or repeat.maximum != 1 or child < 0:
                 return -1
             return child
-        case .Sequence(sequence):
-            return _constant_capture_participation_sequence[
-                nodes, sequence, 0
-            ]()
-        case .Capture(capture):
-            comptime child = _constant_capture_participation[
-                nodes, capture.child
-            ]()
-            comptime if child < 0:
-                return -1
-            return child + 1
 
 
 def _constant_capture_count[regex: Regex]() -> Int:
     """Return the fixed participating-group count including group zero."""
-    comptime captures = _constant_capture_participation[
+    comptime captures = _fixed_capture_participation(
         regex.nodes, regex.capture_root
-    ]()
+    )
     comptime if captures < 0:
         return -1
     return captures + 1

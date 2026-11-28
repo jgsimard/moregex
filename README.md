@@ -97,16 +97,19 @@ Expanded programs have a checked 100 MiB budget. Large expressions use immutable
 compile-time bytecode and reusable heap workspace during matching.
 Eligible counting workloads use a bounded per-call DFA transition cache,
 falling back to the bytecode matcher when the cache fills.
+Eligible large alternatives share a literal scan and a candidate-start bitmap
+(one bit per input byte); the original matcher verifies candidates in the full input.
 
 ## Development
 
-The Pixi lockfile pins Mojo. Run `pixi install` to create the environment.
+The Pixi lockfile pins Mojo and Python 3.15. Run `pixi install -e dev` to create
+the development environment. Run Python commands through Pixi so scripts,
+tests, and benchmark runners use the same interpreter.
 
 ```bash
-pixi run test                      # runtime suite and expected compile failures
-pixi run test test/test_find.mojo   # select a module or directory
-pixi run fmt                       # format source and tests
-pixi run check                     # check formatting and run tests
+pixi run -e dev test                      # runtime suite and expected compile failures
+pixi run -e dev test test/test_find.mojo   # select a module or directory
+pixi run -e dev fmt                       # format source and tests
 pixi run -e dev mojo run -I . benchmarks/bench_fallback.mojo
 ```
 
@@ -115,6 +118,7 @@ Compare moregex with Rust regex using the [rebar benchmark suite](benchmarks/reb
 ```bash
 pixi run -e dev bench-setup
 pixi run -e dev bench-check
+pixi run -e dev bench-test
 pixi run -e dev bench
 ```
 
@@ -129,8 +133,8 @@ Unicode folding data and its license are vendored. Builds need no network or
 Python for folding. Regenerate or verify the generated Mojo table offline:
 
 ```bash
-python3 scripts/generate_unicode_casefold.py
-python3 scripts/generate_unicode_casefold.py --check
-python3 scripts/generate_unicode_properties.py
-python3 scripts/generate_unicode_properties.py --check
+pixi run -e dev unicode-casefold
+pixi run -e dev unicode-casefold --check
+pixi run -e dev unicode-properties
+pixi run -e dev unicode-properties --check
 ```

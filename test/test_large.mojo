@@ -67,6 +67,28 @@ def test_large_alternation_and_sequence() raises:
     assert_equal(count[sequence]("a" * 200), 2)
 
 
+def capture_alternatives(size: Int, varying: Bool = False) -> String:
+    var pattern = String()
+    for i in range(size):
+        if i > 0:
+            pattern += "|"
+        var token = "token" + String(i) + "!"
+        pattern += "((" + token + "))" if varying and i == size - 1 else (
+            "(" + token + ")"
+        )
+    return pattern
+
+
+def test_large_capture_counts_with_equal_and_varying_branches() raises:
+    comptime equal = Regex(capture_alternatives(40))
+    comptime varying = Regex(capture_alternatives(40, True))
+    var text = "token0! token39! token12! missing token39!"
+    assert_equal(count_captures[equal](text), 8)
+    assert_equal(count_captures[varying](text), 10)
+    assert_equal(grep_captures[equal](text + "\n" + text), 16)
+    assert_equal(grep_captures[varying](text + "\n" + text), 20)
+
+
 def test_large_repeat_priority_and_flags() raises:
     comptime bounded = Regex("(a|aa){257}suffix")
     assert_true(matches[bounded]("a" * 257 + "suffix"))

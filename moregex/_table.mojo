@@ -6,11 +6,12 @@ The interpreter is shared across patterns; it never compiles runtime regexes.
 """
 from std.builtin.rebind import rebind
 from std.collections.string.string_span import get_static_string
-from std.bit import count_trailing_zeros
-from std.memory import pack_bits
+from std.bit import count_trailing_zeros, byte_swap
+from std.sys import Endian
+from std.memory import pack_bits, Pointer
 from ._simd import CLASS_SIMD_WIDTH
 from std.utils import StaticTuple
-from ._ast import RegexNode, OrNode
+from ._ast import RegexNode, OrNode, RepeatNode
 from ._syntax import Regex
 from ._nfa_program import (
     _NFAInstruction,
@@ -46,11 +47,12 @@ def _freeze[data: String]() -> StaticString:
 
 
 def _pack_int(value: Int) -> String:
-    var result = String()
-    var unsigned = UInt64(value + 1)
-    for _ in range(5):
-        result += chr(Int(unsigned & 127))
-        unsigned >>= 7
+    var result = String(unsafe_uninit_length=5)
+    var packed = _packed_table_word(value)
+    var source = Span(
+        unsafe_ptr=Pointer(to=packed).unsafe_bitcast[UInt8](), length=5
+    )
+    result.unsafe_as_bytes_mut().copy_from(source)
     return result
 
 
@@ -62,29 +64,102 @@ def _read_int(data: StaticString, offset: Int) -> Int:
     return value - 1
 
 
+def _packed_table_word(value: Int) -> UInt64:
+    var unsigned = UInt64(value + 1)
+    var packed = (
+        (unsigned & 0x7F)
+        | ((unsigned & 0x3F80) << 1)
+        | ((unsigned & 0x1FC000) << 2)
+        | ((unsigned & 0xFE00000) << 3)
+        | ((unsigned & 0x7F0000000) << 4)
+    )
+    comptime if Endian.native() == .big:
+        packed = byte_swap(packed)
+    return packed
+
+
+def _packed_predicate_word(value: UInt64) -> UInt64:
+    # Spread 56 input bits into eight seven-bit ASCII bytes.
+    var packed = (
+        (value & 0x7F)
+        | ((value & 0x3F80) << 1)
+        | ((value & 0x1FC000) << 2)
+        | ((value & 0xFE00000) << 3)
+        | ((value & 0x7F0000000) << 4)
+        | ((value & 0x3F800000000) << 5)
+        | ((value & 0x1FC0000000000) << 6)
+        | ((value & 0xFE000000000000) << 7)
+    )
+    comptime if Endian.native() == .big:
+        packed = byte_swap(packed)
+    return packed
+
+
 def _pack_code(program: List[_NFAInstruction]) -> String:
-    var result = String(capacity_bytes=len(program) * _RECORD_BYTES)
-    for instruction in program:
-        result += chr(instruction.kind)
-        result += _pack_int(instruction.out1)
-        result += _pack_int(instruction.out2)
-        result += _pack_int(instruction.arg)
-        var masks = StaticTuple[UInt64, 4]()
-        masks[0] = instruction.mask0
-        masks[1] = instruction.mask1
-        masks[2] = instruction.mask2
-        masks[3] = instruction.mask3
-        for group in range(37):
-            var packed = 0
-            for bit in range(7):
-                var value = group * 7 + bit
-                if (
-                    value < 256
-                    and masks[value // 64] & (UInt64(1) << UInt64(value % 64))
-                    != 0
-                ):
-                    packed |= 1 << bit
-            result += chr(packed)
+    var result = String(unsafe_uninit_length=len(program) * _RECORD_BYTES)
+    var raw = result.unsafe_ptr_mut()
+    for index in range(len(program)):
+        var instruction = program[index]
+        var base = index * _RECORD_BYTES
+        raw[unsafe_offset=base] = UInt8(instruction.kind)
+        # The next field overwrites the three padding bytes of each store;
+        # predicate data provides eight-byte room after the final integer.
+        raw.unsafe_offset(base + 1).unsafe_bitcast[UInt64]().unsafe_store[
+            alignment=1
+        ](_packed_table_word(instruction.out1))
+        raw.unsafe_offset(base + 6).unsafe_bitcast[UInt64]().unsafe_store[
+            alignment=1
+        ](_packed_table_word(instruction.out2))
+        raw.unsafe_offset(base + 11).unsafe_bitcast[UInt64]().unsafe_store[
+            alignment=1
+        ](_packed_table_word(instruction.arg))
+        if (
+            instruction.mask0
+            | instruction.mask1
+            | instruction.mask2
+            | instruction.mask3
+        ) == 0:
+            raw.unsafe_offset(base + 16).unsafe_bitcast[UInt64]().unsafe_store[
+                width=4, alignment=1
+            ](SIMD[DType.uint64, 4](0))
+            raw.unsafe_offset(base + 48).unsafe_bitcast[UInt32]().unsafe_store[
+                alignment=1
+            ](UInt32(0))
+            raw[unsafe_offset=base + 52] = UInt8(0)
+            continue
+        raw.unsafe_offset(base + 16).unsafe_bitcast[UInt64]().unsafe_store[
+            alignment=1
+        ](_packed_predicate_word(instruction.mask0))
+        raw.unsafe_offset(base + 24).unsafe_bitcast[UInt64]().unsafe_store[
+            alignment=1
+        ](
+            _packed_predicate_word(
+                (instruction.mask0 >> 56) | (instruction.mask1 << 8)
+            )
+        )
+        raw.unsafe_offset(base + 32).unsafe_bitcast[UInt64]().unsafe_store[
+            alignment=1
+        ](
+            _packed_predicate_word(
+                (instruction.mask1 >> 48) | (instruction.mask2 << 16)
+            )
+        )
+        raw.unsafe_offset(base + 40).unsafe_bitcast[UInt64]().unsafe_store[
+            alignment=1
+        ](
+            _packed_predicate_word(
+                (instruction.mask2 >> 40) | (instruction.mask3 << 24)
+            )
+        )
+        # The final 32 bits occupy five bytes; copy exactly to the record end.
+        var tail_word = _packed_table_word(Int(instruction.mask3 >> 32) - 1)
+        var source = Span(
+            unsafe_ptr=Pointer(to=tail_word).unsafe_bitcast[UInt8](), length=5
+        )
+        var destination = Span(
+            unsafe_ptr=raw.unsafe_offset(base + 48), length=5
+        )
+        destination.copy_from(source)
     return result
 
 
@@ -94,34 +169,58 @@ def _root_options(nodes: List[RegexNode], root: Int, mut result: List[Int]):
         ref choices = node[OrNode]
         for i in range(choices.count):
             _root_options(nodes, choices.options[i], result)
+    elif node.isa[RepeatNode]():
+        ref repeat = node[RepeatNode]
+        if repeat.minimum == 1 and repeat.maximum == 1:
+            _root_options(nodes, repeat.child, result)
+        else:
+            result.append(root)
     else:
         result.append(root)
 
 
 def _pack_filters(prefixes: List[List[StaticTuple[UInt64, 4]]]) -> String:
-    # Prefix masks use four signed machine words; bit operations retain bits.
-    var result = String()
     var words = (len(prefixes) + 55) // 56
+    if words == 0:
+        return String()
+    # Missing prefix planes accept every byte and end of input. Accumulate
+    # those flags once per packed word before copying each initialized row.
+    var defaults = List[UInt64](length=3 * words, fill=0)
+    for branch in range(len(prefixes)):
+        var flag = UInt64(1) << UInt64(branch % 56)
+        for plane in range(min(3, len(prefixes[branch])), 3):
+            defaults[plane * words + branch // 56] |= flag
+    for index in range(len(defaults)):
+        defaults[index] = _packed_predicate_word(defaults[index])
+    var data = String(unsafe_uninit_length=3 * 257 * words * 8)
+    var raw = data.unsafe_ptr_mut()
     for plane in range(3):
+        var source = Span(
+            unsafe_ptr=defaults.unsafe_ptr()
+            .unsafe_offset(plane * words)
+            .unsafe_bitcast[UInt8](),
+            length=words * 8,
+        )
         for value in range(257):
-            for word in range(words):
-                for byte in range(8):
-                    var packed = 0
-                    for bit in range(7):
-                        var index = word * 56 + byte * 7 + bit
-                        if index >= len(prefixes):
-                            continue
-                        var accepts = plane >= len(prefixes[index])
-                        if not accepts and value < 256:
-                            accepts = (
-                                UInt64(prefixes[index][plane][value // 64])
-                                & (UInt64(1) << UInt64(value % 64))
-                                != 0
-                            )
-                        if accepts:
-                            packed |= 1 << bit
-                    result += chr(packed)
-    return result
+            var destination = Span(
+                unsafe_ptr=raw.unsafe_offset((plane * 257 + value) * words * 8),
+                length=words * 8,
+            )
+            destination.copy_from(source)
+    # Add only the explicit predicates; wildcard planes are already complete.
+    for branch in range(len(prefixes)):
+        var local = branch % 56
+        var offset = (branch // 56) * 8 + local // 7
+        var flag = UInt8(1 << (local % 7))
+        for plane in range(min(3, len(prefixes[branch]))):
+            var base = plane * 257 * words * 8 + offset
+            for word in range(4):
+                var pending = prefixes[branch][plane][word]
+                while pending != 0:
+                    var value = word * 64 + Int(count_trailing_zeros(pending))
+                    pending &= pending - 1
+                    raw[unsafe_offset=base + value * words * 8] |= flag
+    return data
 
 
 @fieldwise_init
@@ -407,7 +506,7 @@ def _table_find[
         # Existing threads precede newly seeded starts. Filters are necessary
         # predicates only; the ordered bytecode always verifies every match.
         if candidate_start < 0 and (not anchored or position == search_start):
-            var values = StaticTuple[Int, 3](256)
+            var values = Array[Int, 3](fill=256)
             for i in range(3):
                 if position + i < text.byte_length():
                     values[i] = Int(text.as_bytes()[position + i])

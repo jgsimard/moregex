@@ -191,6 +191,10 @@ def _append_literal_branches(
             for i in range(choices.count):
                 _append_literal_branches(nodes, choices.options[i], plan)
             return
+        case .Repeat(ref repeat):
+            if repeat.minimum == 1 and repeat.maximum == 1:
+                _append_literal_branches(nodes, repeat.child, plan)
+                return
         case _:
             pass
     var branch = plan.branch_count

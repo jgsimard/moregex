@@ -4,6 +4,10 @@ The verifier always sees the complete original input. Candidate bits only
 control where branches may start; active threads and assertions are unchanged.
 """
 
+from ._simd import CLASS_SIMD_WIDTH
+from std.bit import count_trailing_zeros, byte_swap
+from std.sys import Endian
+from std.memory import pack_bits
 from ._literal_filter_plan import _LiteralFilterPlan
 from ._trie import (
     _TrieBuild,
@@ -27,16 +31,40 @@ struct _LiteralFilterBuild(Copyable):
 
 
 def _raw_int(data: String, offset: Int) -> Int:
-    var result = 0
-    for i in range(4):
-        result |= Int(data.as_bytes()[offset + i]) << (i * 7)
-    return result - 1
+    assert (
+        offset >= 0 and offset <= data.byte_length() - 4
+    ), "packed trie read outside buffer"
+    # Packed tables guarantee four complete seven-bit bytes, including at
+    # the final field. One bounds check covers the unaligned word load.
+    var raw = (
+        data.unsafe_ptr()
+        .unsafe_offset(offset)
+        .unsafe_bitcast[UInt32]()
+        .unsafe_load[alignment=1]()
+    )
+    comptime if Endian.native() == .big:
+        raw = byte_swap(raw)
+    return (
+        Int(
+            (raw & 0x7F)
+            | ((raw >> 1) & 0x3F80)
+            | ((raw >> 2) & 0x1FC000)
+            | ((raw >> 3) & 0xFE00000)
+        )
+        - 1
+    )
 
 
 def _pack_mask(value: UInt64) -> String:
-    var result = String()
-    for i in range(8):
-        result += chr(Int((value >> UInt64(i * 8)) & 127))
+    var result = String(unsafe_uninit_length=8)
+    # Preserve the existing little-endian layout with seven payload bits
+    # in each byte; even arbitrary input masks remain valid ASCII.
+    var packed = value & UInt64(0x7F7F7F7F7F7F7F7F)
+    comptime if Endian.native() == .big:
+        packed = byte_swap(packed)
+    result.unsafe_ptr_mut().unsafe_bitcast[UInt64]().unsafe_store[alignment=1](
+        packed
+    )
     return result
 
 
@@ -181,12 +209,109 @@ def _mark_literal_range(mut bits: List[UInt64], begin: Int, end: Int):
         )
 
 
-def _scan_literal_filter(
-    program: _LiteralFilterProgram, text: StringSpan
-) -> _LiteralCandidates:
+def _two_byte_prefixes(plan: _LiteralFilterPlan) -> List[String]:
+    # Isolate a small number of short anchors: their wildcard suffixes would
+    # otherwise weaken every long anchor that shares their nibble bucket.
+    # Larger sets retain the bounded table lookup instead of unrolled compares.
+    var values = List[String]()
+    for value in plan.values:
+        if value.byte_length() == 2:
+            if len(values) == 8:
+                return List[String]()
+            values.append(value)
+    return values^
+
+
+def _literal_prefix_tables(
+    plan: _LiteralFilterPlan,
+) -> Array[SIMD[DType.uint8, 16], 8]:
+    # Eight conservative buckets retain the first four bytes of each literal.
+    # Short literals accept every later nibble; the trie still verifies hits.
+    var tables = Array[SIMD[DType.uint8, 16], 8](fill=SIMD[DType.uint8, 16](0))
+    var short = _two_byte_prefixes(plan)
+    for value in plan.values:
+        if len(short) > 0 and value.byte_length() == 2:
+            continue
+        var flag = UInt8(1 << (Int(value.as_bytes()[0]) & 7))
+        for position in range(4):
+            if position < value.byte_length():
+                var byte = Int(value.as_bytes()[position]) | 32
+                tables[position * 2][byte & 15] |= flag
+                tables[position * 2 + 1][byte >> 4] |= flag
+            else:
+                for nibble in range(16):
+                    tables[position * 2][nibble] |= flag
+                    tables[position * 2 + 1][nibble] |= flag
+    return tables^
+
+
+@inline(.always)
+def _literal_prefix_mask[
+    tables: Array[SIMD[DType.uint8, 16], 8], short: List[String]
+](text: StringSpan, offset: Int) -> UInt64:
+    comptime width = CLASS_SIMD_WIDTH
+    var accepted = SIMD[DType.uint8, width](255)
+    comptime for position in range(4):
+        var bytes = text.unsafe_ptr().unsafe_load[width=width, alignment=1](
+            offset + position
+        ) | UInt8(32)
+        comptime lows = tables[position * 2]
+        comptime highs = tables[position * 2 + 1]
+        accepted &= lows._dynamic_shuffle(
+            bytes & UInt8(15)
+        ) & highs._dynamic_shuffle(bytes >> 4)
+    var candidates = accepted.ne(UInt8(0))
+    comptime if len(short) > 0:
+        var first = text.unsafe_ptr().unsafe_load[width=width, alignment=1](
+            offset
+        ) | UInt8(32)
+        var second = text.unsafe_ptr().unsafe_load[width=width, alignment=1](
+            offset + 1
+        ) | UInt8(32)
+        comptime for i in range(len(short)):
+            comptime a = UInt8(Int(short[i].as_bytes()[0]) | 32)
+            comptime b = UInt8(Int(short[i].as_bytes()[1]) | 32)
+            candidates |= first.eq(a) & second.eq(b)
+    return UInt64(pack_bits(candidates))
+
+
+@inline(.always)
+def _next_literal_prefix[
+    tables: Array[SIMD[DType.uint8, 16], 8], short: List[String]
+](text: StringSpan, var start: Int, mut base: Int, mut mask: UInt64) -> Int:
+    comptime width = CLASS_SIMD_WIDTH
+    comptime guard width <= 64 else:
+        return start
+    # Reuse each input block's mask while the trie explores live prefixes.
+    while True:
+        if start >= base + width:
+            if start + width + 3 > text.byte_length():
+                return start
+            base = start
+            mask = _literal_prefix_mask[tables, short](text, base)
+        var hits = mask >> UInt64(start - base)
+        if hits != 0:
+            return start + Int(count_trailing_zeros(hits))
+        start = base + width
+
+
+def _scan_literal_filter[
+    plan: _LiteralFilterPlan
+](program: _LiteralFilterProgram, text: StringSpan) -> _LiteralCandidates:
     var result = _LiteralCandidates(text.byte_length(), program.words)
     var state = 0
-    for i in range(text.byte_length()):
+    comptime tables = _literal_prefix_tables(plan)
+    comptime short = _two_byte_prefixes(plan)
+    var position = 0
+    var base = -CLASS_SIMD_WIDTH
+    var mask = UInt64(0)
+    while position < text.byte_length():
+        if state == 0:
+            position = _next_literal_prefix[tables, short](
+                text, position, base, mask
+            )
+        var i = position
+        position += 1
         var byte = Int(text.as_bytes()[i])
         if 65 <= byte <= 90:
             byte += 32
@@ -221,7 +346,7 @@ def _count_filtered[
 ](program: _TableProgram, text: StringSpan, captures: Int = 0) -> Int:
     comptime if mode != 2 and not plan.disabled and plan.branch_count >= min_branches:
         if text.byte_length() >= min_text:
-            var candidates = _scan_literal_filter(
+            var candidates = _scan_literal_filter[plan](
                 _literal_filter_program[plan](), text
             )
             return _table_count[mode, True](

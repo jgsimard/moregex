@@ -16,7 +16,6 @@ from ._ast import (
 from ._syntax import Regex
 from std.bit import count_trailing_zeros
 from std.memory import pack_bits
-from std.utils import StaticTuple
 
 from ._ast_equal import _same_bracket_ranges
 from ._common import (
@@ -539,7 +538,7 @@ def _count_prefixed_alternation[
         )
     var total = 0
     var search_start: Int
-    var candidates = StaticTuple[Int, MAX_BRANCHES]()
+    var candidates = Array[Int, MAX_BRANCHES](uninitialized=True)
     comptime for i in range(alternation.count):
         comptime prefix_index = _sequence_prefix_literal_index[
             regex.nodes, alternation.options[i]

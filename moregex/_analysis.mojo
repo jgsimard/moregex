@@ -21,6 +21,9 @@ from ._ast import (
     SequenceNode,
     ZeroWidthNode,
 )
+from std.bit import pop_count
+from ._byte_predicates import _build_bracket_masks
+from ._common import _runtime_class_accepts
 from std.algorithm.functional import vectorize
 from std.math import iota
 from std.sys.intrinsics import masked_load
@@ -35,6 +38,8 @@ from ._common import (
 from ._ast_equal import _same_bracket_ranges
 from ._width import (
     _fixed_node_width,
+    _semantic_fixed_width,
+    _semantic_minimum_width,
     _minimum_node_width,
 )
 
@@ -199,112 +204,109 @@ def _bracket_mask[
     return accepted
 
 
-def _sequence_required_literal_index[
-    nodes: List[RegexNode], sequence: SequenceNode, item: Int
-]() -> Int:
-    comptime guard item != sequence.count else:
-        return -1
-    comptime child = _required_literal_index[nodes, sequence.items[item]]()
-    comptime suffix = _sequence_required_literal_index[
-        nodes, sequence, item + 1
-    ]()
-    comptime if child < 0:
-        return suffix
-    elif suffix < 0:
-        return child
-    else:
-        comptime child_length = nodes[child][LiteralNode].value.byte_length()
-        comptime suffix_length = nodes[suffix][LiteralNode].value.byte_length()
-        return child if child_length >= suffix_length else suffix
+def _required_literal(nodes: List[RegexNode], node_index: Int) -> Int:
+    """Select a required literal by interpreting the AST as data."""
+    ref node = nodes[node_index]
+    match node:
+        case .Literal(ref literal):
+            return node_index if literal.value.byte_length() > 0 else -1
+        case .Repeat(ref repeat):
+            return (
+                _required_literal(nodes, repeat.child) if repeat.minimum
+                > 0 else -1
+            )
+        case .Capture(ref capture):
+            return _required_literal(nodes, capture.child)
+        case .Sequence(ref sequence):
+            var best = -1
+            var best_length = 0
+            for i in range(sequence.count):
+                var child = _required_literal(nodes, sequence.items[i])
+                if child >= 0:
+                    var length = nodes[child][LiteralNode].value.byte_length()
+                    if length > best_length:
+                        best = child
+                        best_length = length
+            return best
+        case _:
+            return -1
 
 
 def _required_literal_index[nodes: List[RegexNode], node_index: Int]() -> Int:
     """Return a longest literal required by every match, or `-1`."""
-    comptime node = nodes[node_index]
-    comptime match node:
-        case .Literal(literal):
-            return node_index if literal.value.byte_length() > 0 else -1
-        case .Repeat(repeat):
-            comptime if repeat.minimum > 0:
-                return _required_literal_index[nodes, repeat.child]()
-            return -1
-        case .Sequence(sequence):
-            return _sequence_required_literal_index[nodes, sequence, 0]()
-        case .Capture(capture):
-            return _required_literal_index[nodes, capture.child]()
-        case .Empty(_) | .CharClass(_) | .BracketClass(_) | .ZeroWidth(_) | .Or(
-            _
-        ):
-            return -1
+    return comptime (_required_literal(nodes, node_index))
 
 
-def _one_byte_node_coverage[nodes: List[RegexNode], node_index: Int]() -> Int:
-    """Count accepted byte values, or return 257 for a non-byte node."""
-    comptime node = nodes[node_index]
-    comptime match node:
-        case .CharClass(char_class):
-            comptime if (
+def _byte_node_coverage(nodes: List[RegexNode], node_index: Int) -> Int:
+    """Count the union of accepted bytes without a specialized evaluator."""
+    ref node = nodes[node_index]
+    match node:
+        case .CharClass(ref char_class):
+            if (
                 char_class.kind == CHAR_UNICODE_DOT
                 or char_class.kind == CHAR_UNICODE_DOTALL
             ):
                 return 257
+            if char_class.kind >= 10:
+                # Preserve the byte prefilter's conservative scalar-class rule.
+                return 256
             var coverage = 0
             for value in range(256):
-                if _accepts_class[char_class.kind](value):
-                    coverage += 1
+                coverage += Int(_runtime_class_accepts(char_class.kind, value))
             return coverage
-        case .BracketClass(bracket):
-            var coverage = 0
-            for value in range(256):
-                if _bracket_accepts[bracket](value):
-                    coverage += 1
-            return coverage
-        case .Empty(_) | .Literal(_) | .ZeroWidth(_) | .Or(_) | .Repeat(
-            _
-        ) | .Sequence(_) | .Capture(_):
+        case .BracketClass(ref bracket):
+            var masks = _build_bracket_masks(bracket)
+            return Int(
+                pop_count(masks[0])
+                + pop_count(masks[1])
+                + pop_count(masks[2])
+                + pop_count(masks[3])
+            )
+        case _:
             return 257
 
 
-def _sequence_required_one_byte_node[
-    nodes: List[RegexNode], sequence: SequenceNode, item: Int, best: Int
-]() -> Int:
-    comptime guard item != sequence.count else:
-        return best
-    comptime child = _required_one_byte_node_index[
-        nodes, sequence.items[item]
-    ]()
-    comptime if child >= 0 and (
-        best < 0
-        or _one_byte_node_coverage[nodes, child]()
-        < _one_byte_node_coverage[nodes, best]()
-    ):
-        return _sequence_required_one_byte_node[
-            nodes, sequence, item + 1, child
-        ]()
-    return _sequence_required_one_byte_node[nodes, sequence, item + 1, best]()
+def _one_byte_node_coverage[nodes: List[RegexNode], node_index: Int]() -> Int:
+    """Count accepted byte values, or return 257 for a non-byte node."""
+    return comptime (_byte_node_coverage(nodes, node_index))
+
+
+def _required_byte_node(nodes: List[RegexNode], node_index: Int) -> Int:
+    """Keep the first narrowest mandatory byte predicate."""
+    ref node = nodes[node_index]
+    match node:
+        case .CharClass(_) | .BracketClass(_):
+            return (
+                node_index if _byte_node_coverage(nodes, node_index)
+                <= 256 else -1
+            )
+        case .Repeat(ref repeat):
+            return (
+                _required_byte_node(nodes, repeat.child) if repeat.minimum
+                > 0 else -1
+            )
+        case .Capture(ref capture):
+            return _required_byte_node(nodes, capture.child)
+        case .Sequence(ref sequence):
+            var best = -1
+            var best_coverage = 257
+            for i in range(sequence.count):
+                var child = _required_byte_node(nodes, sequence.items[i])
+                if child >= 0:
+                    var coverage = _byte_node_coverage(nodes, child)
+                    if coverage < best_coverage:
+                        best = child
+                        best_coverage = coverage
+            return best
+        case _:
+            return -1
 
 
 def _required_one_byte_node_index[
     nodes: List[RegexNode], node_index: Int
 ]() -> Int:
     """Return the most selective byte class required by every match."""
-    comptime node = nodes[node_index]
-    comptime match node:
-        case .CharClass(_) | .BracketClass(_):
-            return (
-                node_index if _one_byte_node_coverage[nodes, node_index]()
-                <= 256 else -1
-            )
-        case .Repeat(repeat):
-            comptime if repeat.minimum > 0:
-                return _required_one_byte_node_index[nodes, repeat.child]()
-            return -1
-        case .Sequence(sequence):
-            return _sequence_required_one_byte_node[nodes, sequence, 0, -1]()
-        case .Capture(capture):
-            return _required_one_byte_node_index[nodes, capture.child]()
-        case .Empty(_) | .Literal(_) | .ZeroWidth(_) | .Or(_):
-            return -1
+    return comptime (_required_byte_node(nodes, node_index))
 
 
 @inline(.always)
@@ -404,99 +406,87 @@ def _node_start_mask[
             return _node_start_mask[nodes, capture.child, width](values)
 
 
-def _bracket_coverage_upper_bound[node: BracketClassNode]() -> Int:
-    var coverage = 0
-    comptime for item in range(node.count):
-        coverage += node.highs[item] - node.lows[item] + 1
-    return coverage
+def _selective_start(nodes: List[RegexNode], node_index: Int) -> Bool:
+    """Evaluate the existing start-filter heuristic from AST data."""
+    ref node = nodes[node_index]
+    match node:
+        case .Literal(ref literal):
+            return literal.value.byte_length() > 0
+        case .CharClass(ref char_class):
+            return (
+                char_class.kind == CHAR_ASCII_DIGIT
+                or char_class.kind == CHAR_ASCII_WHITESPACE
+            )
+        case .BracketClass(ref bracket):
+            var coverage = 0
+            for item in range(bracket.count):
+                coverage += bracket.highs[item] - bracket.lows[item] + 1
+            coverage = min(256, coverage)
+            return 256 - coverage <= 32 if bracket.negated else coverage <= 32
+        case .Or(ref alternation):
+            if alternation.count == 0:
+                return False
+            for i in range(alternation.count):
+                if not _selective_start(nodes, alternation.options[i]):
+                    return False
+            return True
+        case .Repeat(ref repeat):
+            return repeat.minimum > 0 and _selective_start(nodes, repeat.child)
+        case .Sequence(ref sequence):
+            if sequence.count == 0:
+                return False
+            var first = sequence.items[0]
+            return _semantic_minimum_width(
+                nodes, first
+            ) > 0 and _selective_start(nodes, first)
+        case .Capture(ref capture):
+            return _selective_start(nodes, capture.child)
+        case .Empty(_) | .ZeroWidth(_):
+            return False
 
 
 def _start_filter_is_selective[
     nodes: List[RegexNode], node_index: Int
 ]() -> Bool:
     """Conservatively select roots worth SIMD filtering before matching."""
-    comptime node = nodes[node_index]
-    comptime match node:
-        case .Literal(literal):
-            return literal.value.byte_length() > 0
-        case .CharClass(char_class):
-            return (
-                char_class.kind == CHAR_ASCII_DIGIT
-                or char_class.kind == CHAR_ASCII_WHITESPACE
-            )
-        case .BracketClass(bracket):
-            comptime coverage = min(
-                256, _bracket_coverage_upper_bound[bracket]()
-            )
-            comptime if bracket.negated:
-                return 256 - coverage <= 32
-            return coverage <= 32
-        case .Or(alternation):
-            comptime if alternation.count == 0:
-                return False
-            comptime for i in range(alternation.count):
-                comptime if not _start_filter_is_selective[
-                    nodes, alternation.options[i]
-                ]():
-                    return False
-            return True
-        case .Repeat(repeat):
-            return (
-                repeat.minimum > 0
-                and _start_filter_is_selective[nodes, repeat.child]()
-            )
-        case .Sequence(sequence):
-            comptime if sequence.count == 0:
-                return False
-            comptime first = sequence.items[0]
-            comptime if _minimum_node_width[nodes, first]() == 0:
-                return False
-            return _start_filter_is_selective[nodes, first]()
-        case .Capture(capture):
-            return _start_filter_is_selective[nodes, capture.child]()
-        case .Empty(_) | .ZeroWidth(_):
+    return comptime (_selective_start(nodes, node_index))
+
+
+def _generic_backtracking_risk(nodes: List[RegexNode], node_index: Int) -> Bool:
+    """Evaluate retry-risk facts without specializing for every tree node."""
+    ref node = nodes[node_index]
+    match node:
+        case .Or(ref alternation):
+            for i in range(alternation.count):
+                if _generic_backtracking_risk(nodes, alternation.options[i]):
+                    return True
             return False
-
-
-def _sequence_has_generic_backtracking_risk[
-    nodes: List[RegexNode], sequence: SequenceNode, item: Int
-]() -> Bool:
-    comptime guard item != sequence.count else:
-        return False
-    comptime child_index = sequence.items[item]
-    comptime child = nodes[child_index]
-    comptime if item + 1 < sequence.count and child.isa[RepeatNode]():
-        comptime repeat = child[RepeatNode]
-        comptime if repeat.maximum < 0 or repeat.maximum != repeat.minimum:
-            return True
-    comptime if _has_generic_backtracking_risk[nodes, child_index]():
-        return True
-    return _sequence_has_generic_backtracking_risk[nodes, sequence, item + 1]()
+        case .Repeat(ref repeat):
+            return _generic_backtracking_risk(nodes, repeat.child)
+        case .Sequence(ref sequence):
+            for i in range(sequence.count):
+                var child_index = sequence.items[i]
+                ref child = nodes[child_index]
+                if i + 1 < sequence.count and child.isa[RepeatNode]():
+                    ref repeat = child[RepeatNode]
+                    if repeat.maximum < 0 or repeat.maximum != repeat.minimum:
+                        return True
+                if _generic_backtracking_risk(nodes, child_index):
+                    return True
+            return False
+        case .Capture(ref capture):
+            return _generic_backtracking_risk(nodes, capture.child)
+        case .Empty(_) | .Literal(_) | .CharClass(_) | .BracketClass(
+            _
+        ) | .ZeroWidth(_):
+            return False
 
 
 def _has_generic_backtracking_risk[
     nodes: List[RegexNode], node_index: Int
 ]() -> Bool:
     """Identify fallback shapes that can retry a variable repeat per start."""
-    comptime node = nodes[node_index]
-    comptime match node:
-        case .Or(alternation):
-            comptime for i in range(alternation.count):
-                comptime if _has_generic_backtracking_risk[
-                    nodes, alternation.options[i]
-                ]():
-                    return True
-            return False
-        case .Repeat(repeat):
-            return _has_generic_backtracking_risk[nodes, repeat.child]()
-        case .Sequence(sequence):
-            return _sequence_has_generic_backtracking_risk[nodes, sequence, 0]()
-        case .Capture(capture):
-            return _has_generic_backtracking_risk[nodes, capture.child]()
-        case .Empty(_) | .Literal(_) | .CharClass(_) | .BracketClass(
-            _
-        ) | .ZeroWidth(_):
-            return False
+    return comptime (_generic_backtracking_risk(nodes, node_index))
 
 
 def _is_ascii_fold_pair[node: BracketClassNode]() -> Bool:
@@ -1836,52 +1826,47 @@ def _fixed_offset_mask[
             return SIMD[.bool, width](fill=False)
 
 
-def _fixed_sequence_offset_coverage[
-    nodes: List[RegexNode],
-    sequence: SequenceNode,
-    item: Int,
-    target: Int,
-]() -> Int:
-    comptime child = sequence.items[item]
-    comptime child_width = _fixed_node_width[nodes, child]()
-    comptime if target < child_width:
-        return _fixed_offset_coverage[nodes, child, target]()
-    return _fixed_sequence_offset_coverage[
-        nodes, sequence, item + 1, target - child_width
-    ]()
+def _offset_coverage(
+    nodes: List[RegexNode], node_index: Int, target: Int
+) -> Int:
+    """Score one fixed offset without generating a traversal per offset."""
+    ref node = nodes[node_index]
+    match node:
+        case .Literal(_):
+            return 1
+        case .CharClass(_) | .BracketClass(_):
+            return _byte_node_coverage(nodes, node_index)
+        case .Or(ref alternation):
+            var coverage = 257
+            for i in range(alternation.count):
+                coverage = min(
+                    coverage,
+                    _offset_coverage(nodes, alternation.options[i], target),
+                )
+            return coverage
+        case .Repeat(ref repeat):
+            var child_width = _semantic_fixed_width(nodes, repeat.child, False)
+            return _offset_coverage(nodes, repeat.child, target % child_width)
+        case .Sequence(ref sequence):
+            var remaining = target
+            for i in range(sequence.count):
+                var child = sequence.items[i]
+                var child_width = _semantic_fixed_width(nodes, child, False)
+                if remaining < child_width:
+                    return _offset_coverage(nodes, child, remaining)
+                remaining -= child_width
+            return 257
+        case .Capture(ref capture):
+            return _offset_coverage(nodes, capture.child, target)
+        case .Empty(_) | .ZeroWidth(_):
+            return 257
 
 
 def _fixed_offset_coverage[
     nodes: List[RegexNode], node_index: Int, target: Int
 ]() -> Int:
     """Return the accepted-byte count for one fixed expression offset."""
-    comptime node = nodes[node_index]
-    comptime match node:
-        case .Literal(_):
-            return 1
-        case .CharClass(_) | .BracketClass(_):
-            return _one_byte_node_coverage[nodes, node_index]()
-        case .Or(alternation):
-            var coverage = 257
-            comptime for i in range(alternation.count):
-                coverage = min(
-                    coverage,
-                    _fixed_offset_coverage[
-                        nodes, alternation.options[i], target
-                    ](),
-                )
-            return coverage
-        case .Repeat(repeat):
-            comptime child_width = _fixed_node_width[nodes, repeat.child]()
-            return _fixed_offset_coverage[
-                nodes, repeat.child, target % child_width
-            ]()
-        case .Sequence(sequence):
-            return _fixed_sequence_offset_coverage[nodes, sequence, 0, target]()
-        case .Capture(capture):
-            return _fixed_offset_coverage[nodes, capture.child, target]()
-        case .Empty(_) | .ZeroWidth(_):
-            return 257
+    return comptime (_offset_coverage(nodes, node_index, target))
 
 
 @fieldwise_init
@@ -1917,9 +1902,9 @@ def _fixed_node_contains_alternation[
             return _fixed_node_contains_alternation[nodes, capture.child]()
 
 
-def _fixed_prefilter_plan[
+def _choose_fixed_prefilter(
     nodes: List[RegexNode], node_index: Int, match_width: Int
-]() -> _FixedPrefilterPlan:
+) -> _FixedPrefilterPlan:
     """Choose the five narrowest byte predicates in a fixed expression."""
     var first = 0
     var second = -1
@@ -1931,8 +1916,8 @@ def _fixed_prefilter_plan[
     var third_coverage = 257
     var fourth_coverage = 257
     var fifth_coverage = 257
-    comptime for offset in range(match_width):
-        comptime coverage = _fixed_offset_coverage[nodes, node_index, offset]()
+    for offset in range(match_width):
+        var coverage = _offset_coverage(nodes, node_index, offset)
         if coverage < first_coverage:
             fifth = fourth
             fifth_coverage = fourth_coverage
@@ -1969,3 +1954,10 @@ def _fixed_prefilter_plan[
             fifth = offset
             fifth_coverage = coverage
     return _FixedPrefilterPlan(first, second, third, fourth, fifth)
+
+
+def _fixed_prefilter_plan[
+    nodes: List[RegexNode], node_index: Int, match_width: Int
+]() -> _FixedPrefilterPlan:
+    """Choose the five narrowest byte predicates in a fixed expression."""
+    return comptime (_choose_fixed_prefilter(nodes, node_index, match_width))

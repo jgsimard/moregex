@@ -4,13 +4,22 @@ from std.testing import TestSuite, assert_equal, assert_false
 from moregex import RegexSet, count, count_spans
 from moregex._trie import (
     _pack_trie_int,
+    _packed_trie_char,
+    _trie_tags,
+    _write_trie_int,
     _trie_int,
     _trie_byte,
     _trie_program,
     _trie_find,
     _trie_full,
+    _run_profile,
+    _trie_count,
+    _trie_prepared_count,
+    _trie_key,
+    _trie_key_values,
 )
 from moregex._table import _freeze
+from moregex._simd import CLASS_SIMD_WIDTH
 
 
 @fieldwise_init
@@ -126,6 +135,34 @@ def test_sparse_branching_and_utf8() raises:
     check_literals[patterns]("一?")
 
 
+def test_long_shared_prefixes_preserve_terminals_and_priority() raises:
+    comptime patterns: List[String] = [
+        "a" * 48 + "bc",
+        "a" * 24,
+        "a" * 48 + "bd",
+        "a" * 48 + "bc",
+        "猫" + "a" * 48,
+    ]
+    check_literals[patterns](
+        "!" + "a" * 48 + "bd " + "a" * 48 + "bc 猫" + "a" * 48
+    )
+    check_literals[patterns]("a" * 23 + "!" + "a" * 24)
+
+
+def test_static_keys_preserve_pattern_boundaries_and_utf8() raises:
+    comptime patterns: List[String] = ["", "\x00a", "猫😀", "x" * 128, ""]
+    comptime key = _freeze[_trie_key(patterns)]()
+    comptime size = len(patterns)
+    var restored = _trie_key_values(key)
+    assert_equal(len(restored), size)
+    comptime for i in range(size):
+        comptime expected = patterns[i]
+        assert_equal(restored[i], expected)
+    assert_false(_trie_key(["ab", "c"]) == _trie_key(["a", "bc"]))
+    assert_false(_trie_key(["", "a"]) == _trie_key(["a", ""]))
+    check_literals[patterns]("猫😀\x00a" + "x" * 128)
+
+
 def packed_bytes() -> String:
     var result = String()
     for value in range(256):
@@ -151,9 +188,138 @@ def test_packed_fields_and_unaligned_loads() raises:
     comptime for value in values:
         comptime packed = "x" + _pack_trie_int(value)
         assert_equal(_trie_int(_freeze[packed](), 1), value)
+        comptime expected = _pack_trie_int(value)
+        for offset in range(4):
+            var buffer = "!" * 10
+            _write_trie_int(buffer, offset, value)
+            assert_equal(String(buffer[byte = offset : offset + 4]), expected)
+            assert_equal(String(buffer[byte=0:offset]), "!" * offset)
+            assert_equal(
+                String(buffer[byte = offset + 4 : 10]), "!" * (6 - offset)
+            )
     var bytes = _freeze[packed_bytes()]()
     for value in range(256):
         assert_equal(_trie_byte(bytes, value * 2), value)
+
+
+def check_run_filter[values: List[String]](text: String) raises:
+    comptime prepared_tags = tags(values)
+    comptime profile = _run_profile(values)
+    var program = _trie_program[values, prepared_tags]()
+    assert_equal(
+        _trie_prepared_count[values, prepared_tags, False](text),
+        _trie_count[False](program, text),
+    )
+    assert_equal(
+        _trie_prepared_count[values, prepared_tags, True](text),
+        _trie_count[True](program, text),
+    )
+    for start in range(text.byte_length() + 2):
+        var expected = _trie_find(program, text, start)
+        var actual = _trie_find[profile[0], profile[1], profile[2]](
+            program, text, start
+        )
+        assert_equal(Bool(actual), Bool(expected))
+        if expected:
+            ref a = actual.unsafe_value()
+            ref e = expected.unsafe_value()
+            assert_equal(a.span.start, e.span.start)
+            assert_equal(a.span.end, e.span.end)
+            assert_equal(a.pattern, e.pattern)
+
+
+def test_native_run_filter_priorities_substrings_and_boundaries() raises:
+    comptime first: List[String] = ["abcdefghXYZ", "abcdefghi", "bcdefghi"]
+    comptime second: List[String] = ["abcdefgh", "abcdefghXYZ", "ghijklmn"]
+    comptime long: List[String] = ["a" * 70 + "Z", "b" * 8]
+    comptime utf8: List[String] = ["猫犬猫犬", "犬猫犬猫"]
+    comptime one: List[String] = ["a" * 70 + "Z"]
+    comptime wide: List[String] = ["abcdefgh", "猫犬猫犬"]
+    comptime zero: List[String] = ["\x00abcEFGH", "abcdEFGH"]
+    comptime short: List[String] = ["", "abcdefgh", "bc"]
+    for n in range(2 * CLASS_SIMD_WIDTH + 3):
+        var pad = " " * n
+        check_run_filter[first](pad + "abcdefghXYZ bcdefghi !abcdefghi")
+        check_run_filter[second]("xabcdefghXYZ" + pad + "ghijklmn")
+        check_run_filter[long](pad + "a" * 70 + "Z bbbbbbbb")
+        check_run_filter[utf8](pad + "x猫犬猫犬犬猫犬猫")
+        check_run_filter[short](pad + "abcdefgh")
+        check_run_filter[one](pad + "a" * 69 + "? " + "a" * 70 + "Z")
+        check_run_filter[wide](pad + "prefixabcdefghsuffix 猫犬猫犬")
+        check_run_filter[zero](pad + "\x00abcEFGH")
+    check_run_filter[first](
+        "small words without any long contiguous spans " * 100
+    )
+
+
+def shallow_fanout_patterns() -> List[String]:
+    var result = List[String]()
+    for i in range(16):
+        result.append(chr(i * 8) + "!" + chr(127 - i * 8))
+    return result^
+
+
+def test_builder_shallow_rows_and_byte_leads() raises:
+    comptime patterns = shallow_fanout_patterns()
+    var program = _trie_program[patterns, tags(patterns)]()
+    for i in range(16):
+        var text = "猫" + chr(i * 8) + "!" + chr(127 - i * 8)
+        var found = _trie_find(program, text, 0)
+        assert_equal(Bool(found), True)
+        ref hit = found.unsafe_value()
+        assert_equal(hit.span.start, 3)
+        assert_equal(hit.span.end, 6)
+        assert_equal(hit.pattern, 100 + i * 3)
+
+
+def wide_character_words_match() -> Bool:
+    for value in range(256):
+        for offset in range(7):
+            var buffer = String("!!!!!!!!")
+            buffer.unsafe_ptr_mut().unsafe_offset(offset).unsafe_bitcast[
+                UInt16
+            ]().unsafe_store[alignment=1](_packed_trie_char(UInt8(value)))
+            var expected = (
+                "!" * offset
+                + chr(value & 127)
+                + chr(value >> 7)
+                + "!" * (6 - offset)
+            )
+            if buffer != expected:
+                return False
+    return True
+
+
+def tag_words_match() -> Bool:
+    var ids: List[Int] = [
+        -1,
+        0,
+        1,
+        126,
+        127,
+        128,
+        16382,
+        16383,
+        16384,
+        1 << 20,
+        (1 << 28) - 2,
+    ]
+    for value in range(301):
+        ids.append(value * 131)
+    var expected = String()
+    for tag in ids:
+        expected += _pack_trie_int(tag)
+    var empty = List[Int]()
+    return _trie_tags(ids) == expected and _trie_tags(empty) == String("")
+
+
+def test_wide_character_and_tag_serialization() raises:
+    comptime characters_equal = wide_character_words_match()
+    comptime tags_equal = tag_words_match()
+    assert_equal(characters_equal, True)
+    assert_equal(tags_equal, True)
+    assert_equal(wide_character_words_match(), True)
+    assert_equal(tag_words_match(), True)
 
 
 def run_tests[_discovery: Bool = True]() raises:

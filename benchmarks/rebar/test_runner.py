@@ -28,6 +28,11 @@ def klv(**overrides):
 
 
 class RunnerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # A filtered benchmark run may not have built these protocol fixtures.
+        manage.build_moregex({"curated/01-literal/sherlock-en"})
+
     def invoke(self, data):
         return subprocess.run([RUNNER], input=data, capture_output=True, check=False)
 

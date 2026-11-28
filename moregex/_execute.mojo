@@ -10,6 +10,7 @@ from ._ast import (
     RepeatNode,
     SequenceNode,
 )
+from ._finite_prefix import _finite_prefix_plan, _count_finite_prefix
 from ._syntax import Regex, _static_source_is_root_literal
 from ._unicode_runs import _unicode_run_plan, _count_unicode_runs
 
@@ -614,6 +615,9 @@ def _count_literal_root[regex: Regex, sum_spans: Bool](text: StringSpan) -> Int:
 @inline(.always)
 def _count_impl[regex: Regex, sum_spans: Bool](text: StringSpan) -> Int:
     """Compute a match count or matched-byte checksum."""
+    comptime finite = _finite_prefix_plan(regex)
+    comptime guard not finite else:
+        return _count_finite_prefix[finite.unsafe_value(), sum_spans](text)
     comptime unicode_run = _unicode_run_plan(regex.nodes, regex.root)
     comptime guard not unicode_run else:
         return _count_unicode_runs[unicode_run.unsafe_value(), sum_spans](text)

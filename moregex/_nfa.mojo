@@ -9,6 +9,7 @@ from ._result import (
     _MatchSpan,
 )
 from ._syntax import Regex
+from ._common import _runtime_class_accepts
 from ._width import _is_start_anchored
 
 from ._nfa_ordered import (
@@ -124,18 +125,30 @@ def _static_accept_masks[
     program: StaticTuple[_NFAInstruction, state_count],
 ]() -> StaticTuple[UInt64, 256]:
     """Map each possible byte to the consuming states that accept it."""
-    var result = StaticTuple[UInt64, 256]()
-    for value in range(256):
-        var accepting = UInt64(0)
-        for pc in range(state_count):
-            var instruction = program[pc]
-            if (
-                instruction.kind == _NFA_BYTE
-                or instruction.kind == _NFA_CLASS
-                or instruction.kind == _NFA_BRACKET
-            ) and _instruction_accepts[state_count, program](pc, value):
-                accepting |= UInt64(1) << UInt64(pc)
-        result[value] = accepting
+    var result = StaticTuple[UInt64, 256](0)
+    for pc in range(state_count):
+        var instruction = program[pc]
+        var state = UInt64(1) << UInt64(pc)
+        if instruction.kind == _NFA_BYTE:
+            result[instruction.arg] |= state
+        elif instruction.kind == _NFA_CLASS:
+            for value in range(256):
+                if _runtime_class_accepts(instruction.arg, value):
+                    result[value] |= state
+        elif instruction.kind == _NFA_BRACKET:
+            var masks: Array[UInt64, 4] = [
+                instruction.mask0,
+                instruction.mask1,
+                instruction.mask2,
+                instruction.mask3,
+            ]
+            for word in range(4):
+                var bits = masks[word]
+                while bits != 0:
+                    var value = word * 64 + Int(count_trailing_zeros(bits))
+                    result[value] |= state
+                    bits &= bits - 1
+
     return result
 
 
@@ -428,6 +441,19 @@ def _nfa_find_captures[
     ](text, search_start)
 
 
+# Share large capture executors across callers. Small programs stay inline.
+@no_inline
+def _large_capture_participation[
+    state_count: Int,
+    program: StaticTuple[_NFAInstruction, state_count],
+    start_pc: Int,
+    unanchored: Bool,
+](text: StringSpan, search_start: Int) -> Optional[_CaptureParticipation]:
+    return _nfa_ordered_capture_participation[
+        state_count, program, start_pc, unanchored
+    ](text, search_start)
+
+
 @inline(.always)
 def _nfa_find_capture_participation[
     regex: Regex
@@ -438,7 +464,11 @@ def _nfa_find_capture_participation[
     comptime state_count = len(compiled[0])
     comptime program = _materialize_program[compiled[0], state_count]()
     comptime unanchored = not _is_start_anchored[regex.nodes, regex.root]()
-    return _nfa_ordered_capture_participation[
+    comptime guard state_count > 64 else:
+        return _nfa_ordered_capture_participation[
+            state_count, program, start_pc, unanchored
+        ](text, search_start)
+    return _large_capture_participation[
         state_count, program, start_pc, unanchored
     ](text, search_start)
 

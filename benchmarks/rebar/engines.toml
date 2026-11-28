@@ -7,8 +7,8 @@ args = ["--version"]
 [engine.run]
 bin = "./build/rebar/moregex-runner"
 [[engine.build]]
-bin = "python3"
-args = ["benchmarks/rebar/manage.py", "build-moregex"]
+bin = "pixi"
+args = ["run", "--locked", "-e", "dev", "python", "benchmarks/rebar/manage.py", "build-moregex"]
 
 # Reuse upstream's runner, including its byte-oriented count model and timer.
 [[engine]]
@@ -20,6 +20,6 @@ args = ["--version"]
 [engine.run]
 bin = "./target/release/main"
 [[engine.build]]
-bin = "python3"
+bin = "pixi"
 cwd = "../.."
-args = ["benchmarks/rebar/manage.py", "build-rust"]
+args = ["run", "--locked", "-e", "dev", "python", "benchmarks/rebar/manage.py", "build-rust"]

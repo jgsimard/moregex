@@ -7,7 +7,7 @@ start: captures, assertions and alternative priority remain the verifier's job.
 from std.bit import count_trailing_zeros
 from std.memory import pack_bits
 from ._ast import RegexNode
-from ._simd import _consume_simd_width_ladder
+from ._simd import _consume_simd_width_ladder, CLASS_SIMD_WIDTH
 from ._syntax import Regex
 
 comptime _MAX_NEEDLES = 8
@@ -275,11 +275,95 @@ def _contains_folded[value: String](text: StringSpan) -> Bool:
         return False
 
 
+def _short_literal_set(
+    needles: List[_RequiredNeedle], minimum: Int = 2
+) -> Bool:
+    if len(needles) < minimum:
+        return False
+    var size = needles[0].value.byte_length()
+    if size < 2 or size > 8 or size * len(needles) > 32:
+        return False
+    for needle in needles:
+        if needle.value.byte_length() != size:
+            return False
+    return True
+
+
+@inline(.always)
+def _short_set_mask[
+    needles: List[_RequiredNeedle], width: Int
+](text: StringSpan, offset: Int) -> SIMD[.bool, width]:
+    comptime size = needles[0].value.byte_length()
+    var matched = SIMD[.bool, width](fill=False)
+    comptime for i in range(len(needles)):
+        var candidate = SIMD[.bool, width](fill=True)
+        comptime for j in range(size):
+            comptime expected = Int(needles[i].value.as_bytes()[j])
+            var values = text.unsafe_ptr().unsafe_load[
+                width=width, alignment=1
+            ](offset + j)
+            comptime if needles[i].folded and 97 <= (expected | 32) <= 122:
+                candidate &= (values | 32).eq(UInt8(expected | 32))
+            else:
+                candidate &= values.eq(UInt8(expected))
+        matched |= candidate
+    return matched
+
+
+@inline(.always)
+def _find_short_set[
+    needles: List[_RequiredNeedle]
+](text: StringSpan, start: Int = 0) -> Int:
+    comptime size = needles[0].value.byte_length()
+    var limit = text.byte_length() - size + 1
+    var offset = start
+    comptime widths = [
+        CLASS_SIMD_WIDTH,
+        max(1, CLASS_SIMD_WIDTH // 2),
+        max(1, CLASS_SIMD_WIDTH // 4),
+        max(1, CLASS_SIMD_WIDTH // 8),
+    ]
+    comptime for width in widths:
+        while offset + width <= limit:
+            var matches = pack_bits(
+                _short_set_mask[needles, width](text, offset)
+            )
+            if matches != 0:
+                return offset + Int(count_trailing_zeros(matches))
+            offset += width
+    while offset < limit:
+        if any(_short_set_mask[needles, 1](text, offset)):
+            return offset
+        offset += 1
+    return -1
+
+
+@inline(.always)
+def _contains_short_set[
+    needles: List[_RequiredNeedle]
+](text: StringSpan) -> Bool:
+    return _find_short_set[needles](text) >= 0
+
+
+@inline(.always)
+def _candidate_line_start[
+    needles: List[_RequiredNeedle]
+](text: StringSpan, start: Int) -> Int:
+    var candidate = _find_short_set[needles](text, start)
+    if candidate < 0:
+        return -1
+    while candidate > start and Int(text.as_bytes()[candidate - 1]) != 10:
+        candidate -= 1
+    return candidate
+
+
 @inline(.always)
 def _capture_candidate[regex: Regex](text: StringSpan) -> Bool:
     comptime needles = _required_literals(regex.nodes, regex.root)
     comptime guard _needle_score(needles) >= 2 else:
         return True
+    comptime guard not _short_literal_set(needles) else:
+        return _contains_short_set[needles](text)
     comptime for i in range(len(needles)):
         comptime needle = needles[i]
         comptime if needle.folded:

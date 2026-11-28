@@ -13,23 +13,20 @@ version = "0.1.1"
 [package.build]
 backend = { name = "pixi-build-rattler-build", version = ">=0.3.13" }
 
+[dependencies]
+mojo = ">=1.3.0.dev2026112705,<2"
+python = "3.15.*"
+
 [feature.dev.tasks]
 test = "bash scripts/run_tests.sh"
 fmt = "mojo format moregex test"
-bench-setup = "python3 benchmarks/rebar/manage.py setup"
-bench-check = "python3 benchmarks/rebar/manage.py check"
-bench = "python3 benchmarks/rebar/manage.py run"
-bench-compare = "python3 benchmarks/rebar/manage.py compare"
-
-[feature.dev.dependencies]
-tomli = { version = ">=2.4,<3", channel = "conda-forge" }
-
-[dependencies]
-mojo = { version = ">=1.3.0.dev2026112705,<2", channel = "https://conda.modular.com/max-nightly" }
-# Explicit channels work around Pixi 0.79 channel-priority errors for these dependencies.
-mojo-compiler = { version = ">=1.3.0.dev2026112705,<2", channel = "https://conda.modular.com/max-nightly" }
-mojo-python = { version = ">=1.3.0.dev2026112705,<2", channel = "https://conda.modular.com/max-nightly" }
-mblack = { version = ">=26.8.0.dev2026112705,<27", channel = "https://conda.modular.com/max-nightly" }
+bench-setup = "python benchmarks/rebar/manage.py setup"
+bench-check = "python benchmarks/rebar/manage.py check"
+bench = "python benchmarks/rebar/manage.py run"
+bench-compare = "python benchmarks/rebar/manage.py compare"
+bench-test = "python -m unittest discover -s benchmarks/rebar -p 'test_*.py'"
+unicode-casefold = "python scripts/generate_unicode_casefold.py"
+unicode-properties = "python scripts/generate_unicode_properties.py"
 
 [environments]
 default = { solve-group = "default" }

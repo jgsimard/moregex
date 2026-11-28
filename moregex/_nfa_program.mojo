@@ -53,7 +53,14 @@ def _instruction_accepts[
     state_count: Int,
     program: StaticTuple[_NFAInstruction, state_count],
 ](pc: Int, value: Int) -> Bool:
-    var instruction = program[pc]
+    return _runtime_instruction_accepts(program[pc], value)
+
+
+@inline(.always)
+def _runtime_instruction_accepts(
+    instruction: _NFAInstruction, value: Int
+) -> Bool:
+    """Evaluate a byte against an already loaded instruction."""
     if instruction.kind == _NFA_BYTE:
         return instruction.arg == value
     if instruction.kind == _NFA_CLASS:
@@ -95,7 +102,7 @@ def _emit_byte_range_instruction(
     high: Int,
     excluded: Int = -1,
 ) -> Int:
-    var masks = StaticTuple[UInt64, 4]()
+    var masks = StaticTuple[UInt64, 4](0)
     for value in range(low, high + 1):
         if value != excluded:
             masks[value // 64] |= UInt64(1) << UInt64(value % 64)

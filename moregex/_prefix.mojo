@@ -1,6 +1,7 @@
 """Bounded, conservative multi-byte prefilters for variable-width matches."""
 
 from std.utils import StaticTuple
+from std.bit import pop_count, count_trailing_zeros
 
 from ._ast import BracketClassNode, RegexNode
 from ._analysis import _bracket_mask
@@ -26,7 +27,7 @@ def _prefix_byte_masks(
     match node:
         case .Literal(ref literal):
             for offset in range(min(limit, literal.value.byte_length())):
-                var masks = StaticTuple[UInt64, 4]()
+                var masks = StaticTuple[UInt64, 4](0)
                 var value = Int(literal.value.as_bytes()[offset])
                 masks[value // 64] |= UInt64(1) << UInt64(value % 64)
                 result.append(masks)
@@ -75,7 +76,7 @@ def _prefix_byte_masks(
                     if child_width <= 0 or child_width != len(child):
                         break
         case .CharClass(ref kind):
-            var masks = StaticTuple[UInt64, 4]()
+            var masks = StaticTuple[UInt64, 4](0)
             for value in range(256):
                 var accepts = _runtime_class_accepts(kind.kind, value)
                 if kind.kind >= 10:
@@ -107,38 +108,40 @@ def _prefix_prefilter(nodes: List[RegexNode], root: Int) -> _PrefixPrefilter:
         StaticTuple[Int, 3](), List[BracketClassNode](), 0
     )
     var prefix = _prefix_byte_masks(nodes, root, 8)
-    var used = StaticTuple[Bool, 8]()
+    # Score each byte set once. Counting its four words avoids repeated
+    # scans over all 256 byte values for every probe.
+    var scores = Array[Int, 8](fill=257)
+    for offset in range(len(prefix)):
+        var coverage = 0
+        for word in range(4):
+            coverage += Int(pop_count(prefix[offset][word]))
+        if coverage == 0 or coverage > 16:
+            continue
+        # C2..F4 occupies bits 2..52 of the final 64-bit word.
+        var utf8_leads = ((UInt64(1) << 53) - 1) & ~UInt64(3)
+        var all_utf8_leads = (
+            prefix[offset][0] | prefix[offset][1] | prefix[offset][2]
+        ) == 0 and (prefix[offset][3] & ~utf8_leads) == 0
+        scores[offset] = coverage * (16 if all_utf8_leads else 1)
     for probe in range(3):
         var best = -1
         var best_score = 257
         for offset in range(len(prefix)):
-            if used[offset]:
-                continue
-            var coverage = 0
-            var all_utf8_leads = True
-            for value in range(256):
-                if prefix[offset][value // 64] & (
-                    UInt64(1) << UInt64(value % 64)
-                ):
-                    coverage += 1
-                    all_utf8_leads = all_utf8_leads and 0xC2 <= value <= 0xF4
-            if coverage == 0 or coverage > 16:
-                continue
-            # UTF-8 lead bytes occur frequently in non-ASCII text. Prefer
-            # continuation bytes or ASCII at equally narrow positions.
-            var score = coverage * (16 if all_utf8_leads else 1)
-            if score < best_score:
+            if scores[offset] < best_score:
                 best = offset
-                best_score = score
+                best_score = scores[offset]
         if best < 0:
             break
-        used[best] = True
+        scores[best] = 257
         plan.offsets[probe] = best
         var bracket = BracketClassNode(
             StaticTuple[Int, 32](), StaticTuple[Int, 32](), 0, False
         )
-        for value in range(256):
-            if prefix[best][value // 64] & (UInt64(1) << UInt64(value % 64)):
+        for word in range(4):
+            var pending = prefix[best][word]
+            while pending != 0:
+                var value = word * 64 + Int(count_trailing_zeros(pending))
+                pending &= pending - 1
                 bracket.lows[bracket.count] = value
                 bracket.highs[bracket.count] = value
                 bracket.count += 1

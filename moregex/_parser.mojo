@@ -51,9 +51,14 @@ from ._unicode_predicates import (
 from ._unicode_classes import (
     _close_unicode_ranges,
     _complement_unicode_ranges,
-    _fold_literal_ranges,
     _lower_unicode_class,
+    _FoldedScalarClass,
+    _prepare_folded_scalar_class,
+    _append_folded_scalar_class,
 )
+
+
+comptime _FOLDED_CLASS_CACHE_SIZE = 8
 
 
 @inline(.always)
@@ -153,6 +158,8 @@ struct _Parser(Movable):
     var pos: Int
     var nodes: List[RegexNode]
     var capture_count: Int
+    var folded_classes: List[_FoldedScalarClass]
+    var next_folded_class: Int
 
     def __init__(
         out self, pattern: String, case_insensitive: Bool, unicode: Bool
@@ -165,30 +172,36 @@ struct _Parser(Movable):
         self.pos = 0
         self.nodes = List[RegexNode]()
         self.capture_count = 0
+        self.folded_classes = List[_FoldedScalarClass]()
+        self.next_folded_class = 0
 
-    def __moveinit__(out self, deinit existing: Self):
-        self.pattern = existing.pattern^
-        self.case_insensitive = existing.case_insensitive
-        self.unicode = existing.unicode
-        self.dot_all = existing.dot_all
-        self.multi_line = existing.multi_line
-        self.pos = existing.pos
-        self.nodes = existing.nodes^
-        self.capture_count = existing.capture_count
+    def __init__(out self, *, deinit move: Self):
+        self.pattern = move.pattern^
+        self.case_insensitive = move.case_insensitive
+        self.unicode = move.unicode
+        self.dot_all = move.dot_all
+        self.multi_line = move.multi_line
+        self.pos = move.pos
+        self.nodes = move.nodes^
+        self.capture_count = move.capture_count
+        self.folded_classes = move.folded_classes^
+        self.next_folded_class = move.next_folded_class
 
     @inline(.always)
     def peek_byte(self) -> Int:
         """Return the next pattern byte, or -1 at end of input."""
         if self.pos >= self.pattern.byte_length():
             return -1
-        return Int(self.pattern.as_bytes()[self.pos])
+        # The parser cursor advances from zero; the guard covers this read.
+        return Int(self.pattern.unsafe_ptr()[unsafe_offset=self.pos])
 
     @inline(.always)
     def peek_byte_offset(self, offset: Int) -> Int:
+        # Internal lookahead offsets are nonnegative.
         var index = self.pos + offset
         if index >= self.pattern.byte_length():
             return -1
-        return Int(self.pattern.as_bytes()[index])
+        return Int(self.pattern.unsafe_ptr()[unsafe_offset=index])
 
     @inline(.always)
     def codepoint_width_at(self, index: Int) -> Int:
@@ -253,23 +266,33 @@ struct _Parser(Movable):
         var folded = ch | 0x20
         return ord("a") <= folded <= ord("z")
 
-    def add_literal(mut self, ch: String) raises -> Int:
+    def add_literal(mut self, scalar: Int) raises -> Int:
         if (
             self.unicode
             and self.case_insensitive
             and (
-                ord(ch) >= 128
-                or (ord(ch) | 32) == ord("k")
-                or (ord(ch) | 32) == ord("s")
+                scalar >= 128
+                or (scalar | 32) == ord("k")
+                or (scalar | 32) == ord("s")
             )
-            and _fold_row(ord(ch)) >= 0
+            and _fold_row(scalar) >= 0
         ):
-            var lows = List[Int]()
-            var highs = List[Int]()
-            _fold_literal_ranges(ord(ch), lows, highs)
-            return _lower_unicode_class(self.nodes, lows, highs)
-        if self.case_insensitive and self.is_ascii_letter(ord(ch)):
-            var value = ord(ch) | 0x20
+            # Remap into the current arena even when preparation is reused.
+            for prepared in self.folded_classes:
+                if prepared.scalar == scalar:
+                    return _append_folded_scalar_class(self.nodes, prepared)
+            var prepared = _prepare_folded_scalar_class(scalar)
+            var result = _append_folded_scalar_class(self.nodes, prepared)
+            if len(self.folded_classes) < _FOLDED_CLASS_CACHE_SIZE:
+                self.folded_classes.append(prepared^)
+            else:
+                self.folded_classes[self.next_folded_class] = prepared^
+                self.next_folded_class = (
+                    self.next_folded_class + 1
+                ) % _FOLDED_CLASS_CACHE_SIZE
+            return result
+        if self.case_insensitive and self.is_ascii_letter(scalar):
+            var value = scalar | 0x20
             var lows = StaticTuple[Int, MAX_CLASS_RANGES]()
             var highs = StaticTuple[Int, MAX_CLASS_RANGES]()
             lows[0] = value
@@ -279,7 +302,7 @@ struct _Parser(Movable):
             return self.add(
                 RegexNode.BracketClass(BracketClassNode(lows, highs, 2, False))
             )
-        return self.add(RegexNode.Literal(LiteralNode(ch)))
+        return self.add(RegexNode.Literal(LiteralNode(chr(scalar))))
 
     def parse_group(mut self) raises -> Int:
         """Parse a capturing-equivalent or inline-flag group after `(`."""
@@ -708,7 +731,7 @@ struct _Parser(Movable):
                 return self.add(RegexNode.Literal(LiteralNode("\x0B")))
             if escaped == "f":
                 return self.add(RegexNode.Literal(LiteralNode("\x0C")))
-            return self.add_literal(String(escaped))
+            return self.add_literal(ord(escaped))
 
         if (
             first < 0
@@ -724,13 +747,19 @@ struct _Parser(Movable):
             self.is_ascii_letter(first)
             or (self.unicode and _fold_row(ord(self.peek_codepoint())) >= 0)
         ):
-            return self.add_literal(String(self.advance_codepoint()))
+            return self.add_literal(ord(self.advance_codepoint()))
 
         # Coalesce adjacent literals, except when the final literal is quantified.
-        var literal = String()
-        literal += self.advance_codepoint()
+        var literal_start = self.pos
+        self.pos += self.codepoint_width_at(self.pos)
         if _is_repeat_operator(self.peek_byte()):
-            return self.add(RegexNode.Literal(LiteralNode(literal)))
+            return self.add(
+                RegexNode.Literal(
+                    LiteralNode(
+                        String(self.pattern[byte = literal_start : self.pos])
+                    )
+                )
+            )
 
         while True:
             first = self.peek_byte()
@@ -759,5 +788,11 @@ struct _Parser(Movable):
                 var after = self.peek_byte_offset(width)
                 if _is_repeat_operator(after):
                     break
-            literal += self.advance_codepoint()
-        return self.add(RegexNode.Literal(LiteralNode(literal)))
+            self.pos += width
+        return self.add(
+            RegexNode.Literal(
+                LiteralNode(
+                    String(self.pattern[byte = literal_start : self.pos])
+                )
+            )
+        )

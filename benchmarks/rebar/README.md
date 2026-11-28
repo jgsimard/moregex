@@ -57,6 +57,17 @@ across the group's cases. `bench` builds one group, measures the selected cases,
 and prints its results before starting the next. Filtering to a case still
 builds its complete group, so later runs of that group reuse the same binary.
 Dataset fidelity is verified on every run. `bench-check` prepares all 14 groups.
+Python orchestration edits reuse native binaries when their generated Mojo is
+unchanged. Build durations and cache hits are recorded in result metadata under
+`builds`, with per-binary records beside the cached executables.
+The first native build also precompiles the shared library to a cached Mojo
+package, keyed by library sources and compiler version. Subsequent groups import
+that package instead of parsing the library again. Package creation time is
+printed separately and saved under `build/rebar/packages/`; cached native
+binaries need no package rebuild. Matching code still compiles at O3 per group.
+Set `MOREGEX_BUILD_PROFILE=1` to collect compiler pass timings and compile-time
+evaluation statistics for new native builds; their JSON paths appear in those
+build records. Cached binaries remain reusable.
 
 A Python dispatcher routes each unchanged KLV request to its prepared native
 binary. Dispatch and process startup occur outside the native matching timer.

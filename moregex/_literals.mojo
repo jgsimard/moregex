@@ -492,7 +492,7 @@ def _count_literal_alternation_find[
     nodes: List[RegexNode], alternation: OrNode, sum_spans: Bool
 ](text: StringSpan) -> Int:
     """Merge full-literal search streams when all first bytes collide."""
-    var candidates = StaticTuple[Int, MAX_BRANCHES]()
+    var candidates = Array[Int, MAX_BRANCHES](uninitialized=True)
     comptime for i in range(alternation.count):
         comptime literal = nodes[alternation.options[i]][LiteralNode]
         candidates[i] = text.find(literal.value).or_else(-1)

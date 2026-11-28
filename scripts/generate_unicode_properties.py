@@ -51,10 +51,13 @@ def _unicode_property_flags(scalar: Int) -> Int:
     if scalar < 0 or scalar > 0x10FFFF:
         return 0
     var offset = (scalar >> 8) * 2
-    var page = (
-        (Int(_UNICODE_PROPERTY_INDEX.as_bytes()[offset]) - 65) << 4
-    ) | (Int(_UNICODE_PROPERTY_INDEX.as_bytes()[offset + 1]) - 65)
-    return Int(_UNICODE_PROPERTY_PAGES.as_bytes()[(page << 8) + (scalar & 255)]) - 65
+    var page = ((Int(_UNICODE_PROPERTY_INDEX.as_bytes()[offset]) - 65) << 4) | (
+        Int(_UNICODE_PROPERTY_INDEX.as_bytes()[offset + 1]) - 65
+    )
+    return (
+        Int(_UNICODE_PROPERTY_PAGES.as_bytes()[(page << 8) + (scalar & 255)])
+        - 65
+    )
 ''']
     return lines
 

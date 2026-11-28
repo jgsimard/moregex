@@ -10,6 +10,20 @@ from moregex._nfa import (
     _nfa_full_match,
     _nfa_match_captures_at,
     _nfa_search,
+    _static_accept_masks,
+)
+
+
+from std.utils import StaticTuple
+from moregex._nfa_program import (
+    _NFAInstruction,
+    _instruction_accepts,
+    _emit_byte_range_instruction,
+    _runtime_instruction_accepts,
+    _NFA_BYTE,
+    _NFA_CLASS,
+    _NFA_BRACKET,
+    _NFA_MATCH,
 )
 
 
@@ -225,6 +239,127 @@ def test_large_literal_alternation_search() raises:
     assert_public_search[alternatives]("x" * 1024, False)
     assert_public_search[alternatives]("x" * 1024 + "garply", True)
     assert_public_search[alternatives]("x" * 63 + "grault", True)
+
+
+def acceptance_test_program() -> StaticTuple[_NFAInstruction, 64]:
+    var program = StaticTuple[_NFAInstruction, 64](
+        _NFAInstruction(_NFA_MATCH, 0, 0, 0, 0, 0, 0, 0)
+    )
+    for pc in range(10):
+        program[pc] = _NFAInstruction(_NFA_CLASS, 0, 0, pc, 0, 0, 0, 0)
+    for pc in range(10, 20):
+        program[pc] = _NFAInstruction(
+            _NFA_BYTE, 0, 0, (pc * 37) & 255, 0, 0, 0, 0
+        )
+    for pc in range(20, 30):
+        var mask = UInt64(1) << UInt64(pc)
+        program[pc] = _NFAInstruction(
+            _NFA_BRACKET, 0, 0, 0, mask, ~mask, 0, ~UInt64(0)
+        )
+    program[30] = _NFAInstruction(_NFA_BYTE, 0, 0, 0, 0, 0, 0, 0)
+    program[31] = _NFAInstruction(_NFA_BYTE, 0, 0, 255, 0, 0, 0, 0)
+    program[63] = _NFAInstruction(
+        _NFA_BRACKET, 0, 0, 0, ~UInt64(0), 0, 1, UInt64(1) << 63
+    )
+    return program
+
+
+def test_acceptance_masks_match_scalar_predicates() raises:
+    comptime program = acceptance_test_program()
+    comptime table = _static_accept_masks[64, program]()
+    var native_table = _static_accept_masks[64, program]()
+    for value in range(256):
+        var expected = UInt64(0)
+        for pc in range(64):
+            var instruction = program[pc]
+            if (
+                instruction.kind == _NFA_BYTE
+                or instruction.kind == _NFA_CLASS
+                or instruction.kind == _NFA_BRACKET
+            ):
+                if _instruction_accepts[64, program](pc, value):
+                    expected |= UInt64(1) << UInt64(pc)
+        assert_equal(table[value], expected)
+        assert_equal(native_table[value], expected)
+
+
+def test_large_alternating_capture_threads_reset_unmatched_groups() raises:
+    comptime regex = Regex("(a{41})|(b{42})")
+    var text = "!" + "a" * 41 + "b" * 42 + "?" + "a" * 41 + "_" + "b" * 42
+    var span = text[byte = 0 : text.byte_length()]
+    var starts: Array[Int, 4] = [1, 42, 85, 127]
+    var lengths: Array[Int, 4] = [41, 42, 41, 42]
+    var offset = 0
+    for index in range(4):
+        var result = _nfa_find_captures[regex](span, offset)
+        assert_true(result)
+        var found = result.unsafe_value()
+        var start = starts[index]
+        var end = start + lengths[index]
+        assert_equal(found.starts[0], start)
+        assert_equal(found.ends[0], end)
+        var active = 1 + index % 2
+        for group in range(1, 3):
+            assert_equal(found.starts[group], start if group == active else -1)
+            assert_equal(found.ends[group], end if group == active else -1)
+        offset = end
+    assert_equal(Bool(_nfa_find_captures[regex](span, offset)), False)
+
+
+@no_inline
+def byte_range_masks_match_scalar_ranges() -> Bool:
+    var lows: Array[Int, 8] = [0, 0, 63, 127, 191, 255, 32, 128]
+    var highs: Array[Int, 8] = [127, 255, 64, 128, 192, 255, 31, 254]
+    var exclusions: Array[Int, 8] = [10, -1, 63, 128, 191, -1, -1, 200]
+    for index in range(8):
+        var program = List[_NFAInstruction]()
+        var pc = _emit_byte_range_instruction(
+            program, 17, lows[index], highs[index], exclusions[index]
+        )
+        var instruction = program[pc]
+        if instruction.kind != _NFA_BRACKET or instruction.out1 != 17:
+            return False
+        for value in range(256):
+            var expected = (
+                lows[index] <= value <= highs[index]
+                and value != exclusions[index]
+            )
+            if _runtime_instruction_accepts(instruction, value) != expected:
+                return False
+    return True
+
+
+def test_byte_range_instruction_initializes_every_mask_word() raises:
+    comptime valid = byte_range_masks_match_scalar_ranges()
+    assert_true(valid)
+    assert_true(byte_range_masks_match_scalar_ranges())
+
+
+def test_shared_executor_keeps_programs_distinct() raises:
+    # These patterns share a state count and capture layout. Alternate them
+    # so a shared executor must read the program supplied on every call.
+    comptime first = Regex("(a)?(x)")
+    comptime second = Regex("(b)?(y)")
+    for iteration in range(4):
+        var present = iteration % 2 == 0
+        var text = "by ax" if present else "y x"
+        var span = text[byte = 0 : text.byte_length()]
+        var left = _nfa_find_captures[first](span, 0).unsafe_value()
+        var right = _nfa_find_captures[second](span, 0).unsafe_value()
+        var left_start = 3 if present else 2
+        var width = 2 if present else 1
+        assert_equal(left.starts[0], left_start)
+        assert_equal(left.ends[0], left_start + width)
+        assert_equal(right.starts[0], 0)
+        assert_equal(right.ends[0], width)
+        assert_equal(left.starts[1], left_start if present else -1)
+        assert_equal(left.ends[1], left_start + 1 if present else -1)
+        assert_equal(right.starts[1], 0 if present else -1)
+        assert_equal(right.ends[1], 1 if present else -1)
+        assert_equal(left.starts[2], left_start + width - 1)
+        assert_equal(left.ends[2], left_start + width)
+        assert_equal(right.starts[2], width - 1)
+        assert_equal(right.ends[2], width)
 
 
 def run_tests[_discovery: Bool = True]() raises:

@@ -1,6 +1,7 @@
 """Unicode run counting agrees with the general ordered table matcher."""
 
 from std.testing import TestSuite, assert_equal, assert_false, assert_true
+from moregex._simd import CLASS_SIMD_WIDTH
 from moregex import Regex, count, count_span, count_spans
 from moregex._execute import _count_impl, _count_planned
 from moregex._large import _large_count
@@ -160,6 +161,53 @@ def test_borrowed_span_edges_and_planner_rejections() raises:
         comptime regex = Regex(pattern, unicode=True)
         comptime planned = Bool(_unicode_run_plan(regex.nodes, regex.root))
         assert_false(planned)
+
+
+def check_count_members[regex: Regex](text: StringSpan) raises:
+    assert_equal(count_span[regex](text), _large_count[regex, 0](text))
+
+
+def test_all_one_and_two_byte_scalars_in_native_blocks() raises:
+    comptime patterns = [
+        "\\w{2,5}",
+        "\\W{2,5}",
+        "\\d{2,5}",
+        "\\D{2,5}",
+        "\\s{2,5}",
+        "\\S{2,5}",
+        "\\p{L}{2,5}",
+        "\\P{L}{2,5}",
+    ]
+    comptime for pattern in patterns:
+        comptime regex = Regex(pattern, unicode=True)
+        for scalar in range(2048):
+            var text = chr(scalar) * (CLASS_SIMD_WIDTH + 5)
+            check_count_members[regex](text)
+
+
+def test_mixed_blocks_scalar_fallback_and_all_alignments() raises:
+    comptime patterns = [
+        "\\w{2,5}",
+        "\\W{2,5}",
+        "\\d{2,5}",
+        "\\D{2,5}",
+        "\\s{2,5}",
+        "\\S{2,5}",
+        "\\p{L}{8,13}",
+        "\\p{L}{8,13}?",
+        "\\p{L}{2,}",
+        "\\p{L}{2,}?",
+        "\\P{L}{2,5}",
+    ]
+    comptime for pattern in patterns:
+        comptime regex = Regex(pattern, unicode=True)
+        for padding in range(2 * CLASS_SIMD_WIDTH + 4):
+            var text = "!" * padding + "Ая" * CLASS_SIMD_WIDTH
+            text += "ab猫😀\u00A0β\u0482á\u0483\u0085\n"
+            text += (
+                "9" * CLASS_SIMD_WIDTH + "é" * 9 + "Я" * (CLASS_SIMD_WIDTH + 1)
+            )
+            check_count_members[regex](text)
 
 
 def run_tests[_discovery: Bool = True]() raises:

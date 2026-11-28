@@ -22,6 +22,7 @@ import test.test_unicode_runs as test_unicode_runs
 import test.test_trie_tables as test_trie_tables
 import test.test_dfa as test_dfa
 import test.test_literal_filter as test_literal_filter
+import test.test_finite_prefix as test_finite_prefix
 
 
 def main() raises:
@@ -85,5 +86,9 @@ def main() raises:
     comptime if module_selected["test_literal_filter"]():
         tests.run(
             "test/test_literal_filter.mojo", test_literal_filter.run_tests[True]
+        )
+    comptime if module_selected["test_finite_prefix"]():
+        tests.run(
+            "test/test_finite_prefix.mojo", test_finite_prefix.run_tests[True]
         )
     tests^.finish()

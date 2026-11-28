@@ -2,7 +2,12 @@
 
 from ._syntax import Regex
 from ._large import _large_count
-from ._required import _capture_candidate
+from ._required import (
+    _capture_candidate,
+    _required_literals,
+    _short_literal_set,
+    _candidate_line_start,
+)
 from ._execute import (
     _count_impl,
     search as _single_search,
@@ -75,6 +80,9 @@ def count_span[regex: Regex](text: StringSpan) -> Int:
 def count_captures_span[regex: Regex](text: StringSpan) raises -> Int:
     """Count participating groups in all non-overlapping matches."""
     comptime guard not regex.uses_table else:
+        comptime capture_count = _constant_capture_count[regex]()
+        comptime guard capture_count < 0 else:
+            return count_span[regex](text) * capture_count
         if not _capture_candidate[regex](text):
             return 0
         return _large_count[regex, 2](text)
@@ -139,11 +147,18 @@ def count_captures[regex: Regex](text: String) raises -> Int:
 @inline(.always)
 def _grep_search_lines[regex: Regex](text: String) -> Int:
     """Apply Boolean search to each input line, excluding terminal LF."""
+    comptime needles = _required_literals(regex.nodes, regex.root)
+    comptime filtered = _short_literal_set(needles, 1)
+    var text_span = text[byte = 0 : text.byte_length()]
     var length = text.byte_length()
     var total = 0
     var bytes = text.as_bytes()
     var line_start = 0
     while line_start < length:
+        comptime if filtered:
+            line_start = _candidate_line_start[needles](text_span, line_start)
+            if line_start < 0:
+                break
         var newline = text.find("\n", line_start).or_else(-1)
         var line_end = length if newline < 0 else newline
         if line_end > line_start and Int(bytes[line_end - 1]) == 13:
@@ -158,13 +173,21 @@ def _grep_search_lines[regex: Regex](text: String) -> Int:
 @inline(.always)
 def _grep_capture_lines[regex: Regex](text: String) raises -> Int:
     """Count capture participation per line, excluding terminal LF."""
-    if not _capture_candidate[regex](text):
-        return 0
+    comptime needles = _required_literals(regex.nodes, regex.root)
+    comptime filtered = _short_literal_set(needles, 1)
+    var text_span = text[byte = 0 : text.byte_length()]
+    comptime if not filtered:
+        if not _capture_candidate[regex](text):
+            return 0
     var length = text.byte_length()
     var total = 0
     var bytes = text.as_bytes()
     var line_start = 0
     while line_start < length:
+        comptime if filtered:
+            line_start = _candidate_line_start[needles](text_span, line_start)
+            if line_start < 0:
+                break
         var newline = text.find("\n", line_start).or_else(-1)
         var line_end = length if newline < 0 else newline
         if line_end > line_start and Int(bytes[line_end - 1]) == 13:

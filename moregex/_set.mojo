@@ -18,7 +18,7 @@ from ._table import (
     _table_context,
     _NFAInstruction,
 )
-from ._trie import _trie_program, _trie_find, _trie_count
+from ._trie import _trie_program, _trie_find, _trie_count, _trie_prepared_count
 from ._program_size import _program_states, MAX_PROGRAM_STATES
 from std.utils import StaticTuple
 from std.os import abort
@@ -156,8 +156,8 @@ def _set_count[
     else:
         comptime analysis = _analyze_set(patterns)
         comptime if analysis.all_literals:
-            return _trie_count[spans](
-                _trie_program[analysis.literals, analysis.ids](), text
+            return _trie_prepared_count[analysis.literals, analysis.ids, spans](
+                text
             )
         else:
             comptime built = _set_build(analysis)

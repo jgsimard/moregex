@@ -1,8 +1,12 @@
 """Required-literal rejection must preserve original capture semantics."""
 from std.testing import TestSuite, assert_equal, assert_true, assert_false
-from moregex import Regex, count_captures, grep_captures
+from moregex import Regex, count_captures, grep_captures, grep, search_span
 from moregex._required import (
     _required_literals,
+    _RequiredNeedle,
+    _contains_short_set,
+    _short_literal_set,
+    _contains_folded,
     _needle_score,
     _capture_candidate,
 )
@@ -141,6 +145,101 @@ def test_folded_search_simd_tails_and_utf8() raises:
         check_captures[unicode](before + "alpha雨")
     check_captures[long_literal]("猫" * 11 + "x")
     check_captures[long_literal]("猫" * 10 + "x")
+
+
+def short_needles(values: List[String], folded: Bool) -> List[_RequiredNeedle]:
+    var result = List[_RequiredNeedle]()
+    for value in values:
+        result.append(_RequiredNeedle(value, folded))
+    return result^
+
+
+def check_short_needles[values: List[String], folded: Bool = False]() raises:
+    comptime needles = short_needles(values, folded)
+    comptime eligible = _short_literal_set(needles)
+    assert_true(eligible)
+    var runtime_values = materialize[values]()
+    for padding in range(2 * CLASS_SIMD_WIDTH + 3):
+        for value in runtime_values:
+            for text in List[String](
+                "!" * padding + value,
+                value + "!" * padding,
+                "!" * padding + "AB cD AkIA",
+                "猫" * padding,
+                "",
+                __list_literal__=None,
+            ):
+                var expected = False
+                comptime for i in range(len(values)):
+                    comptime if folded:
+                        expected = expected or _contains_folded[values[i]](text)
+                    else:
+                        expected = (
+                            expected
+                            or text.find(materialize[values[i]]()).or_else(-1)
+                            >= 0
+                        )
+                assert_equal(_contains_short_set[needles](text), expected)
+
+
+def test_combined_short_literal_simd_tails_and_folding() raises:
+    comptime aws: List[String] = ["AKIA", "ASIA", "AROA", "AIDA"]
+    comptime pairs: List[String] = ["Ab", "cD"]
+    comptime unicode: List[String] = ["猫", "犬"]
+    comptime mixed: List[String] = ["éA", "éB"]
+    comptime long: List[String] = ["abcdefgh", "12345678"]
+    check_short_needles[aws]()
+    check_short_needles[pairs]()
+    check_short_needles[pairs, True]()
+    check_short_needles[unicode]()
+    check_short_needles[mixed, True]()
+    check_short_needles[long]()
+
+
+def check_candidate_lines[regex: Regex](text: String) raises:
+    var expected = 0
+    var captures = 0
+    var start = 0
+    while start < text.byte_length():
+        var newline = text.find("\n", start).or_else(-1)
+        var end = text.byte_length() if newline < 0 else newline
+        if end > start and Int(text.as_bytes()[end - 1]) == 13:
+            end -= 1
+        var line = text[byte=start:end]
+        expected += Int(search_span[regex](line))
+        captures += reference_captures[regex](line)
+        if newline < 0:
+            break
+        start = newline + 1
+    assert_equal(grep[regex](text), expected)
+    assert_equal(grep_captures[regex](text), captures)
+
+
+def test_candidate_line_selection_boundaries_and_captures() raises:
+    comptime patterns = [
+        "(foo|bar)",
+        "(?i:(foo|bar))",
+        "(a\\nb)|(xyz)",
+        "(^|[ ])(foo|bar)$",
+        "(猫)|(犬)",
+        "(# noqa)",
+        "(?s:foo.*bar)",
+    ]
+    comptime for pattern in patterns:
+        comptime regex = Regex(pattern)
+        for padding in range(2 * CLASS_SIMD_WIDTH + 3):
+            for text in List[String](
+                "",
+                "foo\r\nbar\n",
+                "a\nb\nxyz",
+                "foo\rbar",
+                "\n\nxyz\r",
+                "FOO BAR\n猫犬\n# noqa",
+                "!" * padding + "foo\nbar",
+                "foo\n" + "!" * padding + "bar",
+                __list_literal__=None,
+            ):
+                check_candidate_lines[regex](text)
 
 
 def run_tests[_discovery: Bool = True]() raises:

@@ -295,9 +295,9 @@ def _build_unicode_class(
         )
     # Splitting at UTF-8 widths and the surrogate gap prevents overlong
     # encodings, surrogates, continuation starts, and values above U+10FFFF.
-    var starts = StaticTuple[Int, 4](0x80, 0x800, 0xE000, 0x10000)
-    var ends = StaticTuple[Int, 4](0x7FF, 0xD7FF, 0xFFFF, 0x10FFFF)
-    var widths = StaticTuple[Int, 4](2, 3, 3, 4)
+    var starts: Array[Int, 4] = [0x80, 0x800, 0xE000, 0x10000]
+    var ends: Array[Int, 4] = [0x7FF, 0xD7FF, 0xFFFF, 0x10FFFF]
+    var widths: Array[Int, 4] = [2, 3, 3, 4]
     for part in range(4):
         for index in range(len(lows)):
             var low = max(lows[index], starts[part])
@@ -482,3 +482,29 @@ def _lower_unicode_class(
     root = _factor_two_byte_classes(prepared, root)
     var mapping = List[Int](length=len(prepared), fill=-1)
     return _append_class_graph(prepared, root, nodes, mapping)
+
+
+@fieldwise_init
+struct _FoldedScalarClass(Copyable):
+    """Prepared byte AST for one scalar's Unicode folding class."""
+
+    var scalar: Int
+    var nodes: List[RegexNode]
+    var root: Int
+
+
+def _prepare_folded_scalar_class(scalar: Int) -> _FoldedScalarClass:
+    var lows = List[Int]()
+    var highs = List[Int]()
+    _fold_literal_ranges(scalar, lows, highs)
+    var prepared = List[RegexNode]()
+    var root = _build_unicode_class(prepared, lows, highs)
+    root = _factor_two_byte_classes(prepared, root)
+    return _FoldedScalarClass(scalar, prepared^, root)
+
+
+def _append_folded_scalar_class(
+    mut nodes: List[RegexNode], prepared: _FoldedScalarClass
+) -> Int:
+    var mapping = List[Int](length=len(prepared.nodes), fill=-1)
+    return _append_class_graph(prepared.nodes, prepared.root, nodes, mapping)
