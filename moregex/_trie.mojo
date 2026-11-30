@@ -10,6 +10,13 @@ from ._result import _MatchSpan
 
 comptime _TRIE_NODE_BYTES = 24
 comptime _TRIE_EDGE_BYTES = 6
+# Sparse states reuse their unused dense-row field for the live prefix depth.
+comptime _TRIE_SPARSE_ROW = 1 << 27
+# Dense transitions mark failure edges so anchored walks can reject them
+# without loading and decoding the destination state's prefix depth.
+comptime _TRIE_FALLBACK_EDGE = 1 << 27
+comptime _TRIE_DENSE_ROW_BYTES = 256 * 4
+comptime _TRIE_MAX_DENSE_ROWS = 1024
 
 
 def _packed_trie_word(value: Int) -> UInt32:
@@ -53,19 +60,36 @@ def _pack_trie_int(value: Int) -> String:
 def _trie_int(data: StaticString, offset: Int) -> Int:
     # Builder-owned offsets always address four complete bytes. One unaligned
     # load replaces four individual byte loads and bounds checks.
-    var raw = data.unsafe_ptr().unsafe_load[width=4, alignment=1](offset)
+    var raw = (
+        data.unsafe_ptr()
+        .unsafe_offset(offset)
+        .unsafe_bitcast[UInt32]()
+        .unsafe_load[alignment=1]()
+    )
+    comptime if Endian.native() == .big:
+        raw = byte_swap(raw)
     return (
-        Int(raw[0])
-        | (Int(raw[1]) << 7)
-        | (Int(raw[2]) << 14)
-        | (Int(raw[3]) << 21)
-    ) - 1
+        Int(
+            (raw & 0x7F)
+            | ((raw >> 1) & 0x3F80)
+            | ((raw >> 2) & 0x1FC000)
+            | ((raw >> 3) & 0xFE00000)
+        )
+        - 1
+    )
 
 
 @inline(.always)
 def _trie_byte(data: StaticString, offset: Int) -> Int:
-    var raw = data.unsafe_ptr().unsafe_load[width=2, alignment=1](offset)
-    return Int(raw[0]) | (Int(raw[1]) << 7)
+    var raw = (
+        data.unsafe_ptr()
+        .unsafe_offset(offset)
+        .unsafe_bitcast[UInt16]()
+        .unsafe_load[alignment=1]()
+    )
+    comptime if Endian.native() == .big:
+        raw = byte_swap(raw)
+    return Int((raw & 127) | ((raw >> 1) & 128))
 
 
 def _literal_tree(nodes: List[RegexNode], root: Int) -> Bool:
@@ -107,6 +131,7 @@ struct _TrieBuilderState(TrivialRegisterPassable):
     var failure: Int
     var rank: Int
     var length: Int
+    var depth: Int
 
 
 # Construction uses dense shallow rows and sparse siblings below them.
@@ -163,7 +188,7 @@ def _insert_trie_word(
         var count = word_length - position
         var first_state = len(states)
         var first_edge = len(links)
-        if count > (1 << 28) - 1 - first_state:
+        if count > _TRIE_FALLBACK_EDGE - 1 - first_state:
             abort("literal automaton table exceeds the packed integer budget")
         var parent_row = states[state].row
         var parent_head = states[state].head
@@ -188,7 +213,12 @@ def _insert_trie_word(
         for offset in range(count):
             var head = first_edge + offset + 1 if offset + 1 < count else -1
             new_states[unsafe_offset=first_state + offset] = _TrieBuilderState(
-                first_row if offset == 0 else -1, head, 0, -1, 0
+                first_row if offset == 0 else -1,
+                head,
+                0,
+                -1,
+                0,
+                position + offset + 1,
             )
             var following = parent_head + 1 if offset == 0 else 0
             new_links[unsafe_offset=first_edge + offset] = UInt64(
@@ -203,7 +233,7 @@ def _insert_trie_word(
 
 def _build_trie(patterns: List[String], source: String = "") -> _TrieBuild:
     var states = List[_TrieBuilderState](
-        length=1, fill=_TrieBuilderState(0, -1, 0, -1, 0)
+        length=1, fill=_TrieBuilderState(0, -1, 0, -1, 0, 0)
     )
     var lookup_dense = List[Int](length=256, fill=-1)
     # One edge creates one state, so edge i always targets state i + 1.
@@ -281,9 +311,22 @@ def _build_trie(patterns: List[String], source: String = "") -> _TrieBuild:
             state_data[unsafe_offset=child].failure = max(0, next_state)
             queue.append(child)
             edge = Int(link_data[unsafe_offset=edge] >> 8) - 1
-    # Only the root and its direct children own construction lookup rows.
-    # That same allocation already records which serialized rows are needed.
+    # Dense transitions avoid sibling searches in frequently visited shallow
+    # states. Bound their total storage and retain sparse rows deeper down.
     var rows = lookup_count // 256
+    var expanded = List[Int]()
+    for state in range(state_count):
+        ref metadata = state_data[unsafe_offset=state]
+        if metadata.row >= 0 or metadata.depth > 3:
+            continue
+        var count = 0
+        edge = metadata.head
+        while edge >= 0:
+            count += 1
+            edge = Int(link_data[unsafe_offset=edge] >> 8) - 1
+        if count >= 8 and rows < _TRIE_MAX_DENSE_ROWS:
+            expanded.append(state)
+            rows += 1
     var nodes = String(unsafe_uninit_length=state_count * _TRIE_NODE_BYTES)
     var edges = String(unsafe_uninit_length=link_count * _TRIE_EDGE_BYTES)
     var dense = String(unsafe_uninit_length=rows * 256 * 4)
@@ -294,6 +337,7 @@ def _build_trie(patterns: List[String], source: String = "") -> _TrieBuild:
     var dense_words = dense.unsafe_ptr_mut().unsafe_bitcast[UInt32]()
     var edge_offset = 0
     var dense_offset = 0
+    var expanded_index = 0
     # Distinct outgoing bytes bound fanout by 256. Reuse sorting storage
     # across states; only the written prefix participates in sorting/output.
     var ordered = Array[Int, 256](uninitialized=True)
@@ -313,18 +357,51 @@ def _build_trie(patterns: List[String], source: String = "") -> _TrieBuild:
                 ordered[item] = previous
                 item -= 1
             edge = Int(link_data[unsafe_offset=edge] >> 8) - 1
-        var row = -1
+        var row = _TRIE_SPARSE_ROW + metadata.depth
         var source_row = metadata.row
+        var expand = (
+            expanded_index < len(expanded) and expanded[expanded_index] == state
+        )
+        if expand:
+            expanded_index += 1
         if source_row >= 0:
-            row = dense_offset
+            row = dense_offset + metadata.depth
             # A shallow non-root state always fails directly to the root.
             for value in range(256):
                 var next_state = dense_data[unsafe_offset=source_row + value]
+                var inherited = next_state < 0
                 if next_state < 0 and state != 0:
                     next_state = dense_data[unsafe_offset=value]
                 dense_words[
                     unsafe_offset=dense_offset // 4
-                ] = _packed_trie_word(max(0, next_state))
+                ] = _packed_trie_word(
+                    max(0, next_state)
+                    | (_TRIE_FALLBACK_EDGE if inherited else 0)
+                )
+                dense_offset += 4
+        elif expand:
+            row = dense_offset + metadata.depth
+            for value in range(256):
+                var fallback = state
+                var next_state = _builder_transition(
+                    state_data.as_imm(), dense_data, link_data, fallback, value
+                )
+                var inherited = next_state < 0
+                while next_state < 0 and fallback != 0:
+                    fallback = state_data[unsafe_offset=fallback].failure
+                    next_state = _builder_transition(
+                        state_data.as_imm(),
+                        dense_data,
+                        link_data,
+                        fallback,
+                        value,
+                    )
+                dense_words[
+                    unsafe_offset=dense_offset // 4
+                ] = _packed_trie_word(
+                    max(0, next_state)
+                    | (_TRIE_FALLBACK_EDGE if inherited else 0)
+                )
                 dense_offset += 4
         var node_offset = state * 6
         node_words[unsafe_offset=node_offset] = _packed_trie_word(edge_offset)
@@ -431,7 +508,13 @@ def _run_profile(patterns: List[String]) -> Array[Int, 3]:
         for byte in pattern.as_bytes():
             low = min(low, Int(byte))
             high = max(high, Int(byte))
-    if len(patterns) > 0 and CLASS_SIMD_WIDTH <= 64 and high - low < 128:
+    # A broad byte range still rejects word separators when it excludes ASCII
+    # whitespace. UTF-8 dictionary entries must not disable that useful scan.
+    if (
+        len(patterns) > 0
+        and CLASS_SIMD_WIDTH <= 64
+        and (high - low < 128 or low > 32)
+    ):
         return [minimum, low, high]
     return [0, 0, 255]
 
@@ -478,8 +561,10 @@ def _trie_step(program: _TrieProgram, initial: Int, value: Int) -> Int:
     while True:
         var offset = state * _TRIE_NODE_BYTES
         var row = _trie_int(program.nodes, offset + 12)
-        if row >= 0:
-            return _trie_int(program.dense, row + value * 4)
+        if row < _TRIE_SPARSE_ROW:
+            return _trie_int(
+                program.dense, (row & ~(_TRIE_DENSE_ROW_BYTES - 1)) + value * 4
+            ) & (_TRIE_FALLBACK_EDGE - 1)
         var next = _trie_transition(program, state, value)
         if next >= 0:
             return next
@@ -495,6 +580,185 @@ def _run_shifts(minimum: Int) -> List[Int]:
         shifts.append(shift)
         length += shift
     return shifts^
+
+
+def _trie_prefixes(patterns: List[String]) -> List[Int]:
+    """Bounded, folded prefix fingerprints; the trie verifies original bytes."""
+    var result = List[Int]()
+    if len(patterns) == 0 or len(patterns) > 64:
+        return result^
+    var width = 3
+    for pattern in patterns:
+        width = min(width, pattern.byte_length())
+    if width < 2:
+        return result^
+    # The first entry records the number of bytes in each fingerprint.
+    result.append(width)
+    for pattern in patterns:
+        var prefix = 0
+        for position in range(width):
+            prefix |= (Int(pattern.as_bytes()[position]) | 32) << (position * 8)
+        var seen = False
+        for i in range(1, len(result)):
+            seen = seen or result[i] == prefix
+        if not seen:
+            result.append(prefix)
+    return result^
+
+
+def _trie_prefix_tables(prefixes: List[Int]) -> Array[SIMD[.uint8, 16], 6]:
+    """Eight conservative buckets correlate the low and high prefix nibbles."""
+    var tables = Array[SIMD[.uint8, 16], 6](fill=SIMD[.uint8, 16](0))
+    for i in range(1, len(prefixes)):
+        var flag = UInt8(1 << ((prefixes[i] & 255) % 8))
+        for position in range(prefixes[0]):
+            var byte = (prefixes[i] >> (position * 8)) & 255
+            tables[position * 2][byte & 15] |= flag
+            tables[position * 2 + 1][byte >> 4] |= flag
+    return tables^
+
+
+@inline(.always)
+def _trie_prefix_mask[
+    prefixes: List[Int]
+](text: StringSpan, offset: Int) -> UInt64:
+    comptime width = CLASS_SIMD_WIDTH
+    var matched = SIMD[.bool, width](fill=False)
+    comptime if len(prefixes) <= 9:
+        # Deduplication collapses enumerated case variants to a handful of
+        # exact fingerprints, avoiding a compare for every original pattern.
+        comptime for i in range(1, len(prefixes)):
+            var branch = SIMD[.bool, width](fill=True)
+            comptime for position in range(prefixes[0]):
+                var values = text.unsafe_ptr().unsafe_load[
+                    width=width, alignment=1
+                ](offset + position) | UInt8(32)
+                comptime expected = UInt8((prefixes[i] >> (position * 8)) & 255)
+                branch &= values.eq(expected)
+            matched |= branch
+    else:
+        comptime tables = _trie_prefix_tables(prefixes)
+        var accepted = SIMD[.uint8, width](255)
+        comptime for position in range(prefixes[0]):
+            var values = text.unsafe_ptr().unsafe_load[
+                width=width, alignment=1
+            ](offset + position) | UInt8(32)
+            comptime lows = tables[position * 2]
+            comptime highs = tables[position * 2 + 1]
+            accepted &= lows._dynamic_shuffle(
+                values & UInt8(15)
+            ) & highs._dynamic_shuffle(values >> 4)
+        matched = accepted.ne(UInt8(0))
+    return UInt64(pack_bits(matched))
+
+
+@inline(.always)
+def _next_trie_prefix[
+    prefixes: List[Int]
+](text: StringSpan, var start: Int, mut base: Int, mut mask: UInt64) -> Int:
+    comptime width = CLASS_SIMD_WIDTH
+    comptime prefix_width = prefixes[0]
+    while True:
+        if start >= base + width:
+            if start + width + prefix_width - 1 > text.byte_length():
+                return start
+            base = start
+            mask = _trie_prefix_mask[prefixes](text, base)
+        var hits = mask >> UInt64(start - base)
+        if hits != 0:
+            return start + Int(count_trailing_zeros(hits))
+        start = base + width
+
+
+@fieldwise_init
+struct _TrieHit(TrivialRegisterPassable):
+    var end: Int
+    var rank: Int
+
+
+@inline(.always)
+def _trie_match_at[
+    dense: Bool = True
+](program: _TrieProgram, text: StringSpan, start: Int) -> _TrieHit:
+    """Verify one candidate without failure links or later-starting outputs."""
+    # Callers exclude empty patterns. Peel the root transition so the hot
+    # loop never reloads its known-empty terminal or dense-row metadata.
+    if start >= text.byte_length():
+        return _TrieHit(-1, -1)
+    var state = _trie_int(program.dense, Int(text.as_bytes()[start]) * 4)
+    if state >= _TRIE_FALLBACK_EDGE:
+        return _TrieHit(-1, -1)
+    var position = start + 1
+    var best_rank = -1
+    var best_end = -1
+    while True:
+        var offset = state * _TRIE_NODE_BYTES
+        var rank = _trie_int(program.nodes, offset + 16)
+        if (
+            rank >= 0
+            and _trie_int(program.nodes, offset + 20) == position - start
+        ):
+            if best_rank < 0 or rank < best_rank:
+                best_rank = rank
+                best_end = position
+                if rank == 0:
+                    break
+        if position == text.byte_length():
+            break
+        var value = Int(text.as_bytes()[position])
+        comptime if dense:
+            var row = _trie_int(program.nodes, offset + 12)
+            if row < _TRIE_SPARSE_ROW:
+                state = _trie_int(
+                    program.dense,
+                    (row & ~(_TRIE_DENSE_ROW_BYTES - 1)) + value * 4,
+                )
+                if state >= _TRIE_FALLBACK_EDGE:
+                    break
+            else:
+                state = _trie_transition(program, state, value)
+                if state < 0:
+                    break
+        else:
+            state = _trie_transition(program, state, value)
+            if state < 0:
+                break
+        position += 1
+    return _TrieHit(best_end, best_rank)
+
+
+@inline(.always)
+def _trie_prefix_find[
+    prefixes: List[Int]
+](
+    program: _TrieProgram,
+    text: StringSpan,
+    var start: Int,
+    mut base: Int,
+    mut mask: UInt64,
+) -> Optional[_TableResult]:
+    var rejected = 0
+    var batch_start = start
+    while start < text.byte_length():
+        start = _next_trie_prefix[prefixes](text, start, base, mask)
+        var found = _trie_match_at[len(prefixes) > 9](program, text, start)
+        if found.end >= 0:
+            return _TableResult(
+                _MatchSpan(start, found.end),
+                _trie_int(program.tags, found.rank * 4),
+                List[Int](),
+            )
+        start += 1
+        if program.maximum >= 16:
+            rejected += 1
+            if rejected == 8:
+                # Long shared prefixes can make dense candidate verification
+                # expensive. Short verifiers stay on the vector path.
+                if start - batch_start <= CLASS_SIMD_WIDTH:
+                    return _trie_find(program, text, start)
+                rejected = 0
+                batch_start = start
+    return None
 
 
 @inline(.always)
@@ -535,11 +799,16 @@ def _trie_find[
     run_low: Int = 0,
     run_high: Int = 255,
     single_pattern: Bool = False,
+    prefixes: List[Int] = List[Int](),
 ](program: _TrieProgram, text: StringSpan, start: Int) -> Optional[
     _TableResult
 ]:
     if start > text.byte_length():
         return None
+    comptime if len(prefixes) > 0 and CLASS_SIMD_WIDTH <= 64:
+        var base = -CLASS_SIMD_WIDTH
+        var mask = UInt64(0)
+        return _trie_prefix_find[prefixes](program, text, start, base, mask)
     var state = 0
     var best_start = -1
     var best_end = -1
@@ -571,13 +840,22 @@ def _trie_find[
                     best_tag = 0
                 else:
                     best_tag = _trie_int(program.tags, rank * 4)
-        if best_start >= 0 and (
-            position >= best_start + program.maximum
-            or position == text.byte_length()
-        ):
-            return _TableResult(
-                _MatchSpan(best_start, best_end), best_tag, List[Int]()
+        if best_start >= 0:
+            var row = _trie_int(program.nodes, offset + 12)
+            # Dense-row offsets are aligned; their low bits hold the depth.
+            # Failure prefixes are shorter than this longest live prefix.
+            var depth = (
+                row - _TRIE_SPARSE_ROW if row
+                >= _TRIE_SPARSE_ROW else row & (_TRIE_DENSE_ROW_BYTES - 1)
             )
+            if (
+                position >= best_start + program.maximum
+                or position == text.byte_length()
+                or position - depth > best_start
+            ):
+                return _TableResult(
+                    _MatchSpan(best_start, best_end), best_tag, List[Int]()
+                )
         if position == text.byte_length():
             return None
         var value = Int(text.as_bytes()[position])
@@ -591,14 +869,52 @@ def _trie_count[
     run_low: Int = 0,
     run_high: Int = 255,
     single_pattern: Bool = False,
+    prefixes: List[Int] = List[Int](),
 ](program: _TrieProgram, text: StringSpan) -> Int:
     var total = 0
     var offset = 0
     var last_end = -1
+    comptime if single_pattern and run_minimum == 0 and len(prefixes) == 0:
+        if _trie_int(program.nodes, 16) < 0:
+            # Dense dictionaries usually match at the next non-separator.
+            # Walk each candidate directly; switch back to Aho-Corasick after
+            # consecutive misses so sparse/shared-prefix inputs stay bounded.
+            var rejected = 0
+            while offset < text.byte_length():
+                var hit = _trie_match_at(program, text, offset)
+                var match_start = offset
+                if hit.end < 0:
+                    offset += 1
+                    rejected += 1
+                    if rejected < 8:
+                        continue
+                    var result = _trie_find[0, 0, 255, True](
+                        program, text, offset
+                    )
+                    if not result:
+                        return total
+                    ref found = result.unsafe_value()
+                    match_start = found.span.start
+                    hit.end = found.span.end
+                var size = hit.end - match_start
+                total += size if spans else 1
+                offset = hit.end
+                rejected = 0
+            return total
+    # A single vector can contain several non-overlapping matches. Keep its
+    # candidate mask across searches instead of loading the same bytes again.
+    var prefix_base = -CLASS_SIMD_WIDTH
+    var prefix_mask = UInt64(0)
     while offset <= text.byte_length():
-        var result = _trie_find[run_minimum, run_low, run_high, single_pattern](
-            program, text, offset
-        )
+        var result: Optional[_TableResult]
+        comptime if len(prefixes) > 0 and CLASS_SIMD_WIDTH <= 64:
+            result = _trie_prefix_find[prefixes](
+                program, text, offset, prefix_base, prefix_mask
+            )
+        else:
+            result = _trie_find[run_minimum, run_low, run_high, single_pattern](
+                program, text, offset
+            )
         if not result:
             break
         ref found = result.unsafe_value()
@@ -617,8 +933,20 @@ def _trie_prepared_count[
     patterns: List[String], ids: List[Int], spans: Bool
 ](text: StringSpan) -> Int:
     comptime profile = _run_profile(patterns)
-    return _trie_count[spans, profile[0], profile[1], profile[2]](
-        _trie_program[patterns, ids](), text
+    comptime prefixes = _trie_prefixes(patterns)
+    return _trie_count[
+        spans, profile[0], profile[1], profile[2], True, prefixes
+    ](_trie_program[patterns, ids](), text)
+
+
+@inline(.always)
+def _trie_prepared_find[
+    patterns: List[String], ids: List[Int]
+](text: StringSpan, start: Int) -> Optional[_TableResult]:
+    comptime profile = _run_profile(patterns)
+    comptime prefixes = _trie_prefixes(patterns)
+    return _trie_find[profile[0], profile[1], profile[2], False, prefixes](
+        _trie_program[patterns, ids](), text, start
     )
 
 

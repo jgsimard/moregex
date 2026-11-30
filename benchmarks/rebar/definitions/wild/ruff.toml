@@ -28,7 +28,7 @@ regex = '(\s*)\b(?:False|None|True|and|as|assert|async|await|break|class|continu
 unicode = true
 haystack = { path = 'wild/cpython-226484e4.py' }
 count = 1_312_482
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 
 
 [[bench]]
@@ -38,7 +38,7 @@ regex = '(?P<spaces>\s*)(?P<noqa>(?i:# noqa)(?::\s?(?P<codes>([A-Z]+[0-9]+(?:[,\
 unicode = true
 haystack = { path = 'wild/cpython-226484e4.py' }
 count = 84
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 
 [[bench]]
 model = 'grep'
@@ -47,7 +47,7 @@ regex = '^[ \t\f]*#.*?coding[:=][ \t]*utf-?8'
 unicode = true
 haystack = { path = 'wild/cpython-226484e4.py' }
 count = 16
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 
 [[bench]]
 model = 'grep-captures'
@@ -56,7 +56,7 @@ regex = '''^(?i)[urb]*['"](?P<raw>.*)['"]$'''
 unicode = true
 haystack = { path = 'wild/cpython-226484e4.py' }
 count = 2972
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 
 [[bench]]
 model = 'grep-captures'
@@ -65,7 +65,7 @@ regex = '[^,\s](\s*)(?:[-+*/|!<=>%&^]+|:=)(\s*)'
 unicode = true
 haystack = { path = 'wild/cpython-226484e4.py' }
 count = 1_224_378
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 
 
 [[bench]]
@@ -75,4 +75,4 @@ regex = '^(?P<spaces>\s*)#!(?P<directive>.*)'
 unicode = true
 haystack = { path = 'wild/cpython-226484e4.py' }
 count = 282
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]

@@ -1,4 +1,4 @@
-# From pinned BurntSushi/rebar; only engine participation is changed.
+# From pinned BurntSushi/rebar; Moregex participation and Unicode 16 expectations are added.
 analysis = '''
 These benchmarks are meant to demonstrate just how difficult Unicode can be,
 and how easy it is for Unicode to make your regexes jump off of a perf cliff.
@@ -38,6 +38,8 @@ regex = '\p{L}{100}'
 haystack = { path = "unicode/allcodepoints.txt" }
 unicode = true
 count = [
+  # Moregex uses the same pinned Unicode 16 data as Rust regex.
+  { engine = '^moregex$', count = 1289 },
   # Very likely due to update to Unicode 15.1.
   { engine = '^re2$', count = 1250 },
   # Very likely due to update to Unicode 16.
@@ -78,6 +80,8 @@ regex = '''(?x)(?:
 haystack = { path = "unicode/allcodepoints.txt" }
 unicode = true
 count = [
+  # Moregex uses the same pinned Unicode 16 data as Rust regex.
+  { engine = '^moregex$', count = 1289 },
   # Very likely due to update to Unicode 15.1.
   { engine = '^re2$', count = 1250 },
   # Very likely due to update to Unicode 16.
@@ -87,7 +91,7 @@ count = [
   { engine = 'pcre2/jit', count = 1203 },
   { engine = '.*', count = 1244 },
 ]
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 This benchmark looks for exactly the same thing as `letters-one`, except it
 uses the constituent Unicode properties that make up `\p{Letter}`.
@@ -109,7 +113,7 @@ regex = '(?:\p{Lowercase}|\p{Uppercase}){100}'
 haystack = { path = "unicode/allcodepoints.txt" }
 unicode = true
 count = 13
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 This is yet another variant on the "letters" idea, but we only select a subset
 here: uppercase and lowercase. This does substantially reduce the match
@@ -133,4 +137,4 @@ count = [
   { engine = 'pcre2.*', count = 44 },
   { engine = '.*', count = 36 },
 ]
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]

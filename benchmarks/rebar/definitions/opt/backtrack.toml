@@ -57,7 +57,7 @@ regex = '\b(?:([\w&&\p{Cyrillic}]{6})|([\w&&\p{Cyrillic}]{5}))\b'
 unicode = true
 haystack = { path = "opensubtitles/ru-huge.txt" }
 count = 27_996
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 Like `words-english`, but makes everything Unicode aware. We also limit our
 word characters to those that are also Cyrillic given that our haystack is

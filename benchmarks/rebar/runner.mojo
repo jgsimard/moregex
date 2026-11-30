@@ -11,6 +11,15 @@ from moregex import (
     grep,
     grep_captures,
 )
+from moregex._bytes import (
+    _bytes_text,
+    _valid_utf8,
+    count_bytes,
+    count_spans_bytes,
+    count_captures_bytes,
+    grep_bytes,
+    grep_captures_bytes,
+)
 from moregex._trie import _TrieProgram, _trie_count
 
 
@@ -20,6 +29,7 @@ struct Config(Movable):
     var haystack: String
     var case_insensitive: Bool
     var unicode_mode: Bool
+    var valid_utf8: Bool
     var max_iters: Int
     var max_warmup_iters: Int
     var max_time: Int
@@ -31,6 +41,7 @@ struct Config(Movable):
         self.haystack = ""
         self.case_insensitive = False
         self.unicode_mode = False
+        self.valid_utf8 = True
         self.max_iters = 0
         self.max_warmup_iters = 0
         self.max_time = 0
@@ -79,7 +90,8 @@ def boolean(value: String) raises -> Bool:
 def read_config() raises -> Config:
     var raw: String
     with open("/dev/stdin", "r") as stream:
-        raw = stream.read()
+        var data = stream.read_bytes()
+        raw = _bytes_text(Span(data))
     var config = Config()
     var offset = 0
     var patterns = 0
@@ -123,7 +135,8 @@ def read_config() raises -> Config:
             config.max_warmup_time = natural(value)
         else:
             raise Error("unknown KLV key: " + key)
-    if patterns < 1 or haystacks != 1:
+    config.valid_utf8 = _valid_utf8(config.haystack)
+    if (patterns < 1 and config.model != "regex-redux") or haystacks != 1:
         raise Error("expected at least one pattern and exactly one haystack")
     if (
         config.model != "count"
@@ -131,6 +144,7 @@ def read_config() raises -> Config:
         and config.model != "count-captures"
         and config.model != "grep"
         and config.model != "grep-captures"
+        and config.model != "regex-redux"
     ):
         raise Error("unsupported benchmark model: " + config.model)
     return config^
@@ -140,16 +154,17 @@ def read_config() raises -> Config:
 def execute_once[regex: Regex, model: Int](text: String) raises -> Int:
     # An optimizer barrier keeps each invocation searching the runtime input.
     keep(text)
-    comptime if model == 0:
-        return count[regex](text)
-    elif model == 1:
-        return count_spans[regex](text)
-    elif model == 2:
-        return count_captures[regex](text)
-    elif model == 3:
-        return grep[regex](text)
-    else:
-        return grep_captures[regex](text)
+    match model:
+        case 0:
+            return count[regex](text)
+        case 1:
+            return count_spans[regex](text)
+        case 2:
+            return count_captures[regex](text)
+        case 3:
+            return grep[regex](text)
+        case _:
+            return grep_captures[regex](text)
 
 
 @fieldwise_init
@@ -198,7 +213,7 @@ def run_literal[
 def run[regex: Regex, model: Int](config: Config) raises:
     var start = perf_counter_ns()
     for _ in range(config.max_warmup_iters):
-        keep(execute_once[regex, model](config.haystack))
+        keep(execute_config_once[regex, model](config))
         if perf_counter_ns() - start >= config.max_warmup_time:
             break
 
@@ -206,7 +221,7 @@ def run[regex: Regex, model: Int](config: Config) raises:
     start = perf_counter_ns()
     for _ in range(config.max_iters):
         var sample_start = perf_counter_ns()
-        var result = execute_once[regex, model](config.haystack)
+        var result = execute_config_once[regex, model](config)
         var elapsed = perf_counter_ns() - sample_start
         samples.append(Sample(Int(elapsed), result))
         if perf_counter_ns() - start >= config.max_time:
@@ -219,19 +234,23 @@ def run[regex: Regex, model: Int](config: Config) raises:
 @no_inline
 def execute_once[patterns: RegexSet, model: Int](text: String) raises -> Int:
     keep(text)
-    comptime assert (
-        model == 0 or model == 1
-    ), "multi-pattern models support counts and spans"
-    comptime if model == 0:
-        return count[patterns](text)
-    else:
-        return count_spans[patterns](text)
+    match model:
+        case 0:
+            return count[patterns](text)
+        case 1:
+            return count_spans[patterns](text)
+        case 2:
+            return count_captures[patterns](text)
+        case 3:
+            return grep[patterns](text)
+        case _:
+            return grep_captures[patterns](text)
 
 
 def run[regex: RegexSet, model: Int](config: Config) raises:
     var start = perf_counter_ns()
     for _ in range(config.max_warmup_iters):
-        keep(execute_once[regex, model](config.haystack))
+        keep(execute_config_once[regex, model](config))
         if perf_counter_ns() - start >= config.max_warmup_time:
             break
 
@@ -239,11 +258,82 @@ def run[regex: RegexSet, model: Int](config: Config) raises:
     start = perf_counter_ns()
     for _ in range(config.max_iters):
         var sample_start = perf_counter_ns()
-        var result = execute_once[regex, model](config.haystack)
+        var result = execute_config_once[regex, model](config)
         var elapsed = perf_counter_ns() - sample_start
         samples.append(Sample(Int(elapsed), result))
         if perf_counter_ns() - start >= config.max_time:
             break
     # Parsing, warmup, sample allocation, and CSV output are outside each sample.
+    for sample in samples:
+        print(String(sample.duration) + "," + String(sample.count))
+
+
+@no_inline
+def execute_bytes_once[regex: Regex, model: Int](text: String) -> Int:
+    keep(text)
+    var data = text.as_bytes()
+    match model:
+        case 0:
+            return count_bytes[regex](data)
+        case 1:
+            return count_spans_bytes[regex](data)
+        case 2:
+            return count_captures_bytes[regex](data)
+        case 3:
+            return grep_bytes[regex](data)
+        case _:
+            return grep_captures_bytes[regex](data)
+
+
+@inline(.always)
+def execute_config_once[regex: Regex, model: Int](config: Config) raises -> Int:
+    if config.valid_utf8:
+        return execute_once[regex, model](config.haystack)
+    return execute_bytes_once[regex, model](config.haystack)
+
+
+@no_inline
+def execute_bytes_once[regex: RegexSet, model: Int](text: String) -> Int:
+    keep(text)
+    var data = text.as_bytes()
+    match model:
+        case 0:
+            return count_bytes[regex](data)
+        case 1:
+            return count_spans_bytes[regex](data)
+        case 2:
+            return count_captures_bytes[regex](data)
+        case 3:
+            return grep_bytes[regex](data)
+        case _:
+            return grep_captures_bytes[regex](data)
+
+
+@inline(.always)
+def execute_config_once[
+    regex: RegexSet, model: Int
+](config: Config) raises -> Int:
+    if config.valid_utf8:
+        return execute_once[regex, model](config.haystack)
+    return execute_bytes_once[regex, model](config.haystack)
+
+
+from regex_redux import execute_regex_redux
+
+
+def run_regex_redux(config: Config) raises:
+    var start = perf_counter_ns()
+    for _ in range(config.max_warmup_iters):
+        keep(execute_regex_redux(config.haystack))
+        if perf_counter_ns() - start >= config.max_warmup_time:
+            break
+    var samples = List[Sample]()
+    start = perf_counter_ns()
+    for _ in range(config.max_iters):
+        var sample_start = perf_counter_ns()
+        var result = execute_regex_redux(config.haystack)
+        samples.append(Sample(Int(perf_counter_ns() - sample_start), result))
+        if perf_counter_ns() - start >= config.max_time:
+            break
     for sample in samples:
         print(String(sample.duration) + "," + String(sample.count))

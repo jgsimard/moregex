@@ -15,8 +15,7 @@ from ._trie import (
     _literal_tree,
     _tree_literals,
     _trie_program,
-    _trie_find,
-    _trie_count,
+    _trie_prepared_find,
     _trie_prepared_count,
     _trie_full,
 )
@@ -60,9 +59,7 @@ def _large_find[
         regex.nodes, regex.root
     ):
         comptime values = _literal_values(regex)
-        return _trie_find(
-            _trie_program[values, _literal_ids(values)](), text, start
-        )
+        return _trie_prepared_find[values, _literal_ids(values)](text, start)
     else:
         var program = _table_program[regex, offsets]()
         var work = _TableWorkspace(

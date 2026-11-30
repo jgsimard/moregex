@@ -66,7 +66,10 @@ def main():
 Set matches expose pattern IDs and byte spans. Earlier patterns win equal-start
 ties; each pattern has its own inline-flag scope. Set overloads provide `search`,
 `find`, `findall`/`finditer`, `count`, `count_spans`, and borrowed-input variants.
-Sets do not expose captures. All patterns remain compile-time parameters.
+`count_captures` and `grep_captures` count participating groups across winning
+patterns. `find_captures` / `find_captures_span` return a `PatternCaptures` value
+with pattern ID, group count, numbered or named byte spans, and group extraction.
+All patterns remain compile-time parameters.
 
 ## Syntax and limits
 
@@ -74,7 +77,11 @@ Supports literals, `.`, character classes (`\d`, `\w`, `\s` and complements),
 bracket classes and ranges, alternation, capturing/noncapturing groups,
 greedy/lazy `?`, `*`, `+`, and counted repetition. Assertions include `^`, `$`
 (also before a final line feed), and `\b`/`\B`. Global and scoped
-`i`, `s`, and `m` flags enable case folding, dotall, and multiline mode.
+`i`, `s`, and `m` flags enable case folding, dotall, and multiline mode. `x`
+ignores whitespace and comments; `u` enables Unicode semantics. Flags can be
+scoped and disabled, for example `(?-u:[\x80-\xFF])`. Named groups use
+`(?P<name>...)` or `(?<name>...)`; `RegexMatch` results accept names in `start`, `end`, `span`,
+`group`, `group_span`, and `group_optional`.
 
 Matching is byte-oriented by default. Exact UTF-8 literals work;
 `unicode=True` makes dot and character classes consume complete Unicode scalars.
@@ -83,15 +90,20 @@ and classes, including ranges and negation. This does not expand `ß` into `ss`,
 apply locale-specific Turkish folding, or normalize text. Captures retain the
 original input and byte offsets. With `unicode=True`, `\w`, `\d`, `\s` and
 word boundaries use Unicode semantics; byte mode uses ASCII semantics.
-Unicode letter properties `\p{L}` / `\P{L}` (also `Letter`) are supported.
-This changes the previous ASCII-only shorthand behavior in Unicode mode.
+Unicode general categories, scripts, script extensions, binary properties, and
+grapheme-break properties are supported, including `\pL`, `\p{Lu}`,
+`\p{gc=Letter}`, `\p{Greek}`, `\p{scx=Grek}`, `\p{Math}`,
+`\p{gcb=Extend}`, and `\p{Extended_Pictographic}`. Property names and aliases use
+Unicode loose matching. Nested classes support union, intersection `&&`,
+difference `--`, symmetric difference `~~`, and POSIX classes such as
+`[[:alpha:]]`. Unicode scalar escapes include `\u{1F600}` and `\x{03B4}`.
 ASCII `\s` also includes vertical tab and form feed; `\v` and `\f` escapes
 are recognized both inside and outside brackets.
 
 With `unicode=True`, `[\xC3]` denotes U+00C3, rather than a raw UTF-8 lead byte.
 Use Unicode ranges such as `[À-Ö]`, or `unicode=False` for hand-encoded byte
-patterns. Byte mode retains ASCII-only folding. Other Unicode properties, look-around,
-backreferences, and runtime-compiled patterns are unsupported. Source alternations,
+patterns. Byte mode retains ASCII-only folding. Look-around, backreferences,
+and runtime-compiled matching remain unsupported. Source alternations,
 sequences, and capture counts are no longer capped at 64, 32, and 32 respectively.
 Expanded programs have a checked 100 MiB budget. Large expressions use immutable
 compile-time bytecode and reusable heap workspace during matching.
@@ -99,6 +111,26 @@ Eligible counting workloads use a bounded per-call DFA transition cache,
 falling back to the bytecode matcher when the cache fills.
 Eligible large alternatives share a literal scan and a candidate-start bitmap
 (one bit per input byte); the original matcher verifies candidates in the full input.
+
+For arbitrary bytes, use `count_bytes`, `count_spans_bytes`,
+`count_captures_bytes`, `search_bytes`, `matches_bytes`, `find_bytes`,
+`find_captures_bytes`, `findall_bytes` / `finditer_bytes`, `grep_bytes`, and
+`grep_captures_bytes` with `Span(data)`. These APIs preserve invalid UTF-8;
+Unicode atoms match valid scalars and byte atoms can match every byte. Results
+retain byte offsets, and `group_bytes` copies captured bytes without decoding.
+The implementation uses an owned byte-preserving buffer and the shared matcher.
+
+```mojo
+from moregex import Regex, count_bytes, find
+
+def main() raises:
+    var data: List[UInt8] = [0xFF, 0xC3, 0xA9]
+    print(count_bytes[Regex(".")](Span(data)))                # 3 bytes
+    print(count_bytes[Regex(".", unicode=True)](Span(data)))  # 1 scalar
+    comptime named = Regex("(?P<word>[a-z]+)")
+    var hit = find[named]("hello").unsafe_value()
+    print(hit.group("hello", "word"))
+```
 
 ## Development
 
@@ -137,4 +169,13 @@ pixi run -e dev unicode-casefold
 pixi run -e dev unicode-casefold --check
 pixi run -e dev unicode-properties
 pixi run -e dev unicode-properties --check
+```
+
+Named Unicode property data is generated from checksum-pinned Unicode 16 UCD
+sources. Matching and normal builds use the generated static module and need no
+network access. Download missing regeneration sources and verify the generated
+file with:
+
+```bash
+pixi run -e dev python scripts/generate_unicode_property_names.py --download --check
 ```

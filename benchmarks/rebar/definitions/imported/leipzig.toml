@@ -182,7 +182,7 @@ regex = '\p{Sm}'
 haystack = { path = "imported/leipzig-3200.txt" }
 unicode = true
 count = 69
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 * `python/re` doesn't support `\p{Sm}`.
 '''

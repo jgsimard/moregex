@@ -25,6 +25,13 @@ REBAR = UPSTREAM / "target/release/rebar"
 RUST = UPSTREAM / "engines/rust/regex/target/release/main"
 NATIVE = BUILD / "moregex-runner"
 PREPARED = BUILD / "suite"
+# The upstream selectors distinguish Unicode releases. Keep their existing
+# counts and add Moregex to the Unicode 16 expectations, like pinned Rust regex.
+UNICODE_16_EXPECTATIONS = {
+    "unicode/codepoints/letters-one": 1289,
+    "unicode/codepoints/letters-alt": 1289,
+    "wild/grapheme/codepoints": 1_109_104,
+}
 
 
 def unsupported():
@@ -117,6 +124,14 @@ def prepare_suite():
             if bench["engines"] != engines:
                 raise ValueError(f"unexpected engine participation: {name}")
             restored_bench["engines"] = upstream_bench["engines"]
+            if name in UNICODE_16_EXPECTATIONS:
+                expected = {"engine": "^moregex$", "count": UNICODE_16_EXPECTATIONS[name]}
+                if bench["count"][0] != expected:
+                    raise ValueError(f"unexpected Unicode 16 expectation: {name}")
+                if not any(item["count"] == expected["count"] and re.search(item["engine"], "rust/regex")
+                           for item in upstream_bench["count"]):
+                    raise ValueError(f"Unicode expectation differs from pinned Rust: {name}")
+                restored_bench["count"] = restored_bench["count"][1:]
             for directory, spec in (("haystacks", upstream_bench["haystack"]),
                                     ("regexes", upstream_bench["regex"])):
                 if isinstance(spec, dict) and "path" in spec:
@@ -159,7 +174,7 @@ def report_unsupported(names=None):
         print(f"{label}: {item['name']} / {item['engine']}: {item['reason']}", file=sys.stderr)
 
 
-MODELS = {"count": 0, "count-spans": 1, "count-captures": 2, "grep": 3, "grep-captures": 4}
+MODELS = {"count": 0, "count-spans": 1, "count-captures": 2, "grep": 3, "grep-captures": 4, "regex-redux": 5}
 
 
 def klv_fields(raw):
@@ -210,11 +225,12 @@ def prepare_literal_data(pattern, library_digest, mojo_version):
     This is a private build tool, not a runtime regex API. The final runner
     imports immutable constants and executes the usual Moregex trie kernel.
     """
+    patterns = (pattern,) if isinstance(pattern, str) else tuple(pattern)
     helper = SUITE / "prepare_literals.mojo"
     identity = hashlib.sha256(library_digest.encode() + mojo_version.encode()
                               + helper.read_bytes() + (SUITE / "runner.mojo").read_bytes()).hexdigest()[:20]
     # Bump the format when changing the emitted module or metadata schema.
-    key = hashlib.sha256(b"literal-data-v1\0" + identity.encode() + pattern.encode()).hexdigest()[:20]
+    key = hashlib.sha256(b"literal-data-v2\0" + identity.encode() + json.dumps(patterns, ensure_ascii=False).encode()).hexdigest()[:20]
     directory = BUILD / "literal-data"
     directory.mkdir(exist_ok=True)
     metadata = directory / f"{key}.json"
@@ -233,10 +249,10 @@ def prepare_literal_data(pattern, library_digest, mojo_version):
         call(["pixi", "run", "-e", "dev", "mojo", "build", "-O3", "-Werror",
               "-I", package.parent, "-I", SUITE, helper, "-o", temporary])
         temporary.replace(compiler)
-    fields = {"model": "count", "pattern": pattern, "haystack": "",
-              "unicode": "false", "case-insensitive": "false"}
+    fields = [("model", "count"), *(("pattern", value) for value in patterns),
+              ("haystack", ""), ("unicode", "false"), ("case-insensitive", "false")]
     request = b"".join(name.encode() + b":" + str(len(value.encode())).encode() + b":"
-                       + value.encode() + b"\n" for name, value in fields.items())
+                       + value.encode() + b"\n" for name, value in fields)
     started = time.perf_counter()
     prepared = call([compiler], input=request, capture_output=True).stdout
     if not prepared:
@@ -247,7 +263,7 @@ def prepare_literal_data(pattern, library_digest, mojo_version):
     width = int(data["width"][0])
     minimum = min(width // 2, info[2])
     profile = [minimum, info[3], info[4]]
-    if minimum < 8 or width > 64 or info[4] - info[3] >= 128:
+    if minimum < 8 or width > 64 or (info[4] - info[3] >= 128 and info[3] <= 32):
         profile = [0, 0, 255]
     # Mojo literal parsing handles these bytes directly; no large comptime
     # allocation loops or AST values are needed to reconstruct the tables.
@@ -292,7 +308,7 @@ def build_moregex(names=None, *, pattern_cache=None):
                 fields = klv_fields(tool("klv", "-d", PREPARED, name, capture_output=True).stdout)
                 pattern_cache[name] = tuple(value.decode() for value in fields.get("pattern", []))
             pattern = pattern_cache[name]
-            if not pattern:
+            if not pattern and bench["model"] != "regex-redux":
                 raise ValueError(f"benchmark has no patterns: {name}")
             insensitive = bench.get("case-insensitive", False)
             unicode_mode = bench.get("unicode", False)
@@ -332,7 +348,7 @@ def build_moregex(names=None, *, pattern_cache=None):
         lines = [
             '"""Generated by benchmarks/rebar/manage.py."""',
             "from moregex import Regex, RegexSet",
-            "from runner import prepared_patterns, read_config, run, run_literal",
+            "from runner import prepared_patterns, read_config, run, run_literal, run_regex_redux",
             "def main() raises:",
             "    var config = read_config()",
         ]
@@ -345,10 +361,10 @@ def build_moregex(names=None, *, pattern_cache=None):
                         if len(pattern) == 1 else
                         f"RegexSet({literal}, case_insensitive={insensitive}, unicode={unicode_mode})")
             literal_data = None
-            if (len(pattern) == 1 and not insensitive and model in ("count", "count-spans")
-                    and len(pattern[0].encode()) > 65536):
-                literal_data = prepare_literal_data(pattern[0], library_digest, mojo_version)
-            invocation = f"run[{prepared}, {MODELS[model]}](config)"
+            if (pattern and not insensitive and model in ("count", "count-spans")
+                    and sum(len(value.encode()) for value in pattern) > 65536):
+                literal_data = prepare_literal_data(pattern[0] if len(pattern) == 1 else pattern, library_digest, mojo_version)
+            invocation = "run_regex_redux(config)" if model == "regex-redux" else f"run[{prepared}, {MODELS[model]}](config)"
             if literal_data:
                 literal_preparations.append(literal_data)
                 alias = f"literal_program_{variant_index}"
@@ -447,9 +463,11 @@ def check():
     call(["pixi", "run", "-e", "dev", "mojo", "run", "-Werror", "-I", ROOT,
           "-I", SUITE, SUITE / "test_models.mojo"])
     call([sys.executable, "-m", "unittest", "discover", "-s", SUITE, "-p", "test_differential.py"])
+    call([sys.executable, "-m", "unittest", "discover", "-s", SUITE, "-p", "test_feature_differential.py"])
     call([sys.executable, "-m", "unittest", "discover", "-s", SUITE, "-p", "test_runner.py"])
     call([sys.executable, "-m", "unittest", "discover", "-s", SUITE, "-p", "test_build.py"])
-    result = tool("measure", "-d", PREPARED, "--test", "--timeout", "60s",
+    call([sys.executable, "-m", "unittest", "discover", "-s", SUITE, "-p", "test_literal_preparation.py"])
+    result = tool("measure", "-d", PREPARED, "--test", "--timeout", "300s",
                   capture_output=True, text=True, check=False)
     (BUILD / "verification.csv").write_text(result.stdout)
     (BUILD / "verification.log").write_text(result.stderr)

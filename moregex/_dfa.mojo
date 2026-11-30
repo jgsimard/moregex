@@ -277,7 +277,12 @@ def _dfa_count[
     max_ints: Int = _DFA_INTS,
 ) -> Optional[Int]:
     """Return None on cache exhaustion, so the caller can use the NFA."""
-    if max_states <= 0 or max_transitions <= 0 or max_ints <= 0:
+    if (
+        program.context & (1 << 10) != 0
+        or max_states <= 0
+        or max_transitions <= 0
+        or max_ints <= 0
+    ):
         return None
     var cache = _DfaCache(
         program.state_count, max_states, max_transitions, max_ints
@@ -365,6 +370,8 @@ def _dfa_anchored_end(
     All threads start at `start`, so provenance registers need not be copied.
     The caller owns a cache for this program and may reuse its transitions.
     """
+    if program.context & (1 << 10) != 0:
+        return None
     if start > text.byte_length():
         return -1
     var position = start

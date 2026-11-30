@@ -31,7 +31,7 @@ name = "dot-matches-xFF"
 regex = '.'
 haystack = { path = "one-byte-xFF.txt" }
 count = 1
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 `d/dmd/std-regex` does not support searching arbitrary bytes.
 
@@ -67,7 +67,7 @@ count = [
   { engine = 'perl', count = 1 },
   { engine = '.*', count = 0 },
 ]
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 `d/dmd/std-regex` does not support searching arbitrary bytes.
 
@@ -96,7 +96,7 @@ name = "dot-matches-codepoint-prefix"
 regex = '.'
 haystack = { path = "pile-of-poo-prefix.txt" }
 count = 3
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 `d/dmd/std-regex` does not support searching arbitrary bytes.
 
@@ -144,7 +144,7 @@ count = [
   { engine = 'perl', count = 3 },
   { engine = '.*', count = 0 },
 ]
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 `d/dmd/std-regex` does not support searching arbitrary bytes.
 
@@ -173,7 +173,7 @@ name = "xFF-matches-xFF"
 regex = '\xFF'
 haystack = { path = "one-byte-xFF.txt" }
 count = 1
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 `d/dmd/std-regex` does not support searching arbitrary bytes.
 

@@ -12,6 +12,7 @@ from moregex._trie import (
     _trie_byte,
     _trie_program,
     _trie_find,
+    _trie_prepared_find,
     _trie_full,
     _run_profile,
     _trie_count,
@@ -73,12 +74,89 @@ def check_literals[patterns: List[String]](text: String) raises:
             assert_equal(found.span.start, wanted.start)
             assert_equal(found.span.end, wanted.end)
             assert_equal(found.pattern, wanted.tag)
+        var prepared = _trie_prepared_find[patterns, tags(patterns)](
+            text, start
+        )
+        assert_equal(Bool(prepared), Bool(expected))
+        if prepared:
+            ref wanted = expected.unsafe_value()
+            ref found = prepared.unsafe_value()
+            assert_equal(found.span.start, wanted.start)
+            assert_equal(found.span.end, wanted.end)
+            assert_equal(found.pattern, wanted.tag)
     assert_false(Bool(_trie_find(program, text, text.byte_length() + 1)))
     var full = False
     comptime for rank in range(len(patterns)):
         comptime pattern = patterns[rank]
         full = full or text == pattern
     assert_equal(_trie_full(program, text), full)
+    assert_equal(
+        _trie_prepared_count[patterns, tags(patterns), False](text),
+        _trie_count[False](program, text),
+    )
+    assert_equal(
+        _trie_prepared_count[patterns, tags(patterns), True](text),
+        _trie_count[True](program, text),
+    )
+    assert_equal(
+        _trie_count[False, 0, 0, 255, True](program, text),
+        _trie_count[False](program, text),
+    )
+    assert_equal(
+        _trie_count[True, 0, 0, 255, True](program, text),
+        _trie_count[True](program, text),
+    )
+
+
+def case_variants() -> List[String]:
+    var result = List[String]()
+    for bits in range(32):
+        var word = String("sherl")
+        for position in range(5):
+            if bits & (1 << position):
+                word.unsafe_as_bytes_mut()[position] -= 32
+        result.append(word^)
+    result.append("ſher")
+    result.append("ſHER")
+    return result^
+
+
+def test_prefix_filters_case_variants_boundaries_and_false_positives() raises:
+    comptime variants = case_variants()
+    comptime overlap: List[String] = ["abcd", "bc", "ab", "abcd", "bcdefg"]
+    comptime buckets: List[String] = [
+        "as",
+        "break",
+        "const",
+        "continue",
+        "crate",
+        "else",
+        "enum",
+        "extern",
+        "false",
+        "fn",
+        "for",
+        "if",
+        "impl",
+        "in",
+        "let",
+        "loop",
+        "Self",
+    ]
+    # The folded fingerprints deliberately collide for case, punctuation,
+    # and high bytes. Original byte matching must reject those candidates.
+    comptime collisions: List[String] = ["ABCD", "@[xy", "猫犬", "αβ"]
+    for padding in range(2 * CLASS_SIMD_WIDTH + 4):
+        var pad = "!" * padding
+        check_literals[variants](pad + "sher? ShErL!ſHER?ſhe? SHERL")
+        check_literals[overlap](pad + "abcdefg!abcd!bcab")
+        check_literals[buckets](pad + "CONst!const!continue!as!Self!self!fN!fn")
+        check_literals[collisions](pad + "abcd!@{xy!@[xy!ABCD!猫犬αβ")
+    check_literals[variants]("sher? " * 32 + "ShErL")
+    check_literals[variants]("sher? " * 32)
+    comptime shared: List[String] = ["a" * 24 + "Z", "a" * 24 + "Y"]
+    check_literals[shared]("a" * 96 + "?" + "a" * 24 + "Y")
+    check_literals[shared]("a" * 96 + "?")
 
 
 def priority_cases() -> List[List[String]]:
@@ -90,6 +168,8 @@ def priority_cases() -> List[List[String]]:
     result.append(["", "a", "abcd"])
     result.append(["a", ""])
     result.append(["abxxxxxxxxxxxxxxxx", "b", "abcd", "zabcd"])
+    result.append(["abcdefghijklmnop", "bc", "abcdefghijX"])
+    result.append(["abcdefghijX", "bc", "abcdefghijklmnop"])
     return result^
 
 
@@ -107,6 +187,7 @@ def test_priority_failure_outputs_and_empty_patterns() raises:
             "!bcd",
             "xabc",
             "zabcd",
+            "abcdefghijklmnop abcdefghijX abcdefghij?",
             __list_literal__=None,
         ):
             check_literals[patterns](text)
@@ -252,6 +333,28 @@ def test_native_run_filter_priorities_substrings_and_boundaries() raises:
     check_run_filter[first](
         "small words without any long contiguous spans " * 100
     )
+
+
+def test_run_filter_keeps_utf8_dictionaries_with_wide_byte_ranges() raises:
+    comptime patterns: List[String] = [
+        "appliquéing",
+        "abcdefghij",
+        "'abcdefghi",
+    ]
+    comptime profile = _run_profile(patterns)
+    comptime minimum = profile[0]
+    comptime low = profile[1]
+    comptime high = profile[2]
+    comptime if 16 <= CLASS_SIMD_WIDTH <= 64:
+        assert_equal(minimum, min(10, CLASS_SIMD_WIDTH // 2))
+        assert_equal(low, 39)
+        assert_equal(high, 195)
+    else:
+        assert_equal(minimum, 0)
+    for padding in range(2 * CLASS_SIMD_WIDTH + 3):
+        check_run_filter[patterns](
+            " " * padding + "'abcdefghi!appliquéing?abcdefghij"
+        )
 
 
 def shallow_fanout_patterns() -> List[String]:

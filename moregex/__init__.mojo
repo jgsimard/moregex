@@ -19,6 +19,8 @@ from .regex import (
 )
 from ._find import (
     RegexMatch,
+    find_captures,
+    find_captures_span,
     find,
     find_span,
     findall,
@@ -27,4 +29,17 @@ from ._find import (
     finditer_span,
 )
 
-from ._set import RegexSet, PatternMatch
+from ._set import RegexSet, PatternMatch, PatternCaptures
+from ._bytes import (
+    count_bytes,
+    count_spans_bytes,
+    count_captures_bytes,
+    grep_bytes,
+    grep_captures_bytes,
+    search_bytes,
+    matches_bytes,
+    find_bytes,
+    find_captures_bytes,
+    findall_bytes,
+    finditer_bytes,
+)

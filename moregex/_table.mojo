@@ -241,6 +241,8 @@ def _table_context(program: List[_NFAInstruction]) -> Int:
             flags |= 1 << (8 if instruction.arg < 0 else instruction.arg)
         elif instruction.kind == _NFA_UNICODE_CLASS:
             flags |= 1 << 9
+            if instruction.arg >= 18:
+                flags |= 1 << 10
     return flags
 
 
@@ -352,9 +354,14 @@ def _table_accepts(
     var offset = pc * _RECORD_BYTES
     var kind = Int(program.code.as_bytes()[offset])
     if kind == _NFA_UNICODE_CLASS:
-        return _unicode_accepts(
-            _read_int(program.code, offset + 11), _scalar_at(text, position)
+        var scalar = _scalar_at(text, position)
+        var width = 0 if scalar < 0 else (
+            1 if scalar
+            < 128 else (2 if scalar < 0x800 else (3 if scalar < 0x10000 else 4))
         )
+        return width == _read_int(
+            program.code, offset + 6
+        ) and _unicode_accepts(_read_int(program.code, offset + 11), scalar)
     if kind == _NFA_UTF8_TAIL:
         return value & 0xC0 == 0x80
     if kind == _NFA_BYTE:

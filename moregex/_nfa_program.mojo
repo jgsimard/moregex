@@ -12,6 +12,7 @@ from ._ast import (
 )
 from ._byte_predicates import _build_bracket_masks
 from ._common import _runtime_class_accepts, _zero_width_matches
+from ._unicode_classes import _lower_unicode_class
 
 
 comptime _NFA_MATCH = 0
@@ -119,38 +120,37 @@ def _emit_byte_range_instruction(
     )
 
 
-def _compile_unicode_dot(
-    kind: Int,
-    mut program: List[_NFAInstruction],
-    continuation: Int,
+def _compile_unicode_scalar(
+    kind: Int, mut program: List[_NFAInstruction], continuation: Int
 ) -> Int:
-    """Compile the staged matcher's 1-4 byte UTF-8 dot semantics."""
-    var four = continuation
-    for _ in range(3):
-        four = _emit_instruction(
-            program, _NFA_CLASS, four, -1, CHAR_BYTE_DOTALL
+    # The leading instruction validates the full scalar. Fixed tail lengths
+    # keep an extra continuation byte from becoming part of that match.
+    var result = -1
+    var tail = continuation
+    for width in range(1, 5):
+        if width > 1:
+            tail = _emit_byte_range_instruction(program, tail, 0x80, 0xBF)
+        var head = _emit_instruction(
+            program, _NFA_UNICODE_CLASS, tail, width, kind
         )
-    four = _emit_byte_range_instruction(program, four, 0xF0, 0xF4)
-
-    var three = continuation
-    for _ in range(2):
-        three = _emit_instruction(
-            program, _NFA_CLASS, three, -1, CHAR_BYTE_DOTALL
+        result = head if result < 0 else _emit_instruction(
+            program, _NFA_SPLIT, result, head, 0
         )
-    three = _emit_byte_range_instruction(program, three, 0xE0, 0xEF)
+    return result
 
-    var two = _emit_instruction(
-        program, _NFA_CLASS, continuation, -1, CHAR_BYTE_DOTALL
-    )
-    two = _emit_byte_range_instruction(program, two, 0xC2, 0xDF)
 
-    var excluded = ord("\n") if kind == CHAR_UNICODE_DOT else -1
-    var one = _emit_byte_range_instruction(
-        program, continuation, 0, 0x7F, excluded
-    )
-    var longer = _emit_instruction(program, _NFA_SPLIT, two, three, 0)
-    longer = _emit_instruction(program, _NFA_SPLIT, longer, four, 0)
-    return _emit_instruction(program, _NFA_SPLIT, one, longer, 0)
+def _compile_unicode_dot(
+    kind: Int, mut program: List[_NFAInstruction], continuation: Int
+) -> Int:
+    var nodes = List[RegexNode]()
+    var lows: List[Int] = [0]
+    var highs: List[Int] = [0x10FFFF]
+    if kind == CHAR_UNICODE_DOT:
+        highs[0] = 9
+        lows.append(11)
+        highs.append(0x10FFFF)
+    var root = _lower_unicode_class(nodes, lows, highs)
+    return _compile_node(nodes, root, program, continuation)
 
 
 def _compile_node(
@@ -178,11 +178,8 @@ def _compile_node(
             return start
         case .CharClass(ref char_class):
             if char_class.kind >= 10:
-                var tail = _emit_instruction(
-                    program, _NFA_UTF8_TAIL, continuation, -1, 0
-                )
-                return _emit_instruction(
-                    program, _NFA_UNICODE_CLASS, tail, -1, char_class.kind
+                return _compile_unicode_scalar(
+                    char_class.kind, program, continuation
                 )
             if (
                 char_class.kind == CHAR_UNICODE_DOT

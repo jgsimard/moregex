@@ -59,7 +59,7 @@ regex = '\pL+herloc\pL+|\pL+olme\pL+'
 unicode = true
 haystack = { path = "sherlock.txt" }
 count = 3542
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 This benchmark also uses the reverse inner optimization, and does despite
 there not *appearing* to be a top-level concatenation. Namely, at the time of

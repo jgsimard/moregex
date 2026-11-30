@@ -296,3 +296,41 @@ def count_spans[patterns: RegexSet](text: String) -> Int:
 @inline(.always)
 def count_spans_span[patterns: RegexSet](text: StringSpan) -> Int:
     return _set_count[patterns, True](text)
+
+
+@inline(.always)
+def count_captures_span[patterns: RegexSet](text: StringSpan) raises -> Int:
+    from ._set import _set_count_captures
+
+    return _set_count_captures[patterns](text)
+
+
+@inline(.always)
+def count_captures[patterns: RegexSet](text: String) raises -> Int:
+    return count_captures_span[patterns](text)
+
+
+def grep[patterns: RegexSet](text: String) -> Int:
+    var total = 0
+    var start = 0
+    while start < text.byte_length():
+        var newline = text.find("\n", start).or_else(text.byte_length())
+        var end = newline
+        if end > start and text.as_bytes()[end - 1] == UInt8(13):
+            end -= 1
+        total += Int(search_span[patterns](text[byte=start:end]))
+        start = newline + 1
+    return total
+
+
+def grep_captures[patterns: RegexSet](text: String) raises -> Int:
+    var total = 0
+    var start = 0
+    while start < text.byte_length():
+        var newline = text.find("\n", start).or_else(text.byte_length())
+        var end = newline
+        if end > start and text.as_bytes()[end - 1] == UInt8(13):
+            end -= 1
+        total += count_captures_span[patterns](text[byte=start:end])
+        start = newline + 1
+    return total

@@ -116,14 +116,16 @@ def _close_unicode_ranges(mut lows: List[Int], mut highs: List[Int]):
     highs = merged_highs^
 
 
-def _complement_unicode_ranges(mut lows: List[Int], mut highs: List[Int]):
+def _complement_unicode_ranges(
+    mut lows: List[Int], mut highs: List[Int], maximum: Int = 0x10FFFF
+):
     var result_lows = List[Int]()
     var result_highs = List[Int]()
     var next = 0
     for index in range(len(lows)):
         _ordered_range(result_lows, result_highs, next, lows[index] - 1)
         next = highs[index] + 1
-    _ordered_range(result_lows, result_highs, next, 0x10FFFF)
+    _ordered_range(result_lows, result_highs, next, maximum)
     lows = result_lows^
     highs = result_highs^
 

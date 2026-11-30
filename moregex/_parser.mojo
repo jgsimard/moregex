@@ -44,9 +44,24 @@ from ._unicode_properties import (
     _UNICODE_LETTER,
     _append_property_ranges,
 )
+from ._unicode_property_names import (
+    _named_property_id,
+    _append_named_property_ranges,
+    _normalize_property_name,
+    _named_property_contains,
+)
+from ._class_sets import (
+    _ClassSet,
+    _empty_class_set,
+    _class_union,
+    _class_intersection,
+    _class_difference,
+)
 from ._unicode_predicates import (
     ASSERT_UNICODE_BOUNDARY,
     ASSERT_UNICODE_NON_BOUNDARY,
+    _unicode_accepts,
+    _scalar_at,
 )
 from ._unicode_classes import (
     _close_unicode_ranges,
@@ -59,6 +74,19 @@ from ._unicode_classes import (
 
 
 comptime _FOLDED_CLASS_CACHE_SIZE = 8
+comptime _CAPTURE_ALPHABETIC = _named_property_id("Alphabetic")
+comptime _CAPTURE_NUMBER = _named_property_id("N")
+
+
+def _capture_name_character(scalar: Int, first: Bool) -> Bool:
+    if scalar == 95 or _named_property_contains(_CAPTURE_ALPHABETIC, scalar):
+        return True
+    return not first and (
+        scalar == 46
+        or scalar == 91
+        or scalar == 93
+        or _named_property_contains(_CAPTURE_NUMBER, scalar)
+    )
 
 
 @inline(.always)
@@ -147,6 +175,8 @@ struct _ParserFlags(TrivialRegisterPassable):
     var case_insensitive: Bool
     var dot_all: Bool
     var multi_line: Bool
+    var unicode: Bool
+    var extended: Bool
 
 
 struct _Parser(Movable):
@@ -160,6 +190,8 @@ struct _Parser(Movable):
     var capture_count: Int
     var folded_classes: List[_FoldedScalarClass]
     var next_folded_class: Int
+    var extended: Bool
+    var capture_names: List[String]
 
     def __init__(
         out self, pattern: String, case_insensitive: Bool, unicode: Bool
@@ -174,6 +206,8 @@ struct _Parser(Movable):
         self.capture_count = 0
         self.folded_classes = List[_FoldedScalarClass]()
         self.next_folded_class = 0
+        self.extended = False
+        self.capture_names = List[String]()
 
     def __init__(out self, *, deinit move: Self):
         self.pattern = move.pattern^
@@ -186,6 +220,8 @@ struct _Parser(Movable):
         self.capture_count = move.capture_count
         self.folded_classes = move.folded_classes^
         self.next_folded_class = move.next_folded_class
+        self.extended = move.extended
+        self.capture_names = move.capture_names^
 
     @inline(.always)
     def peek_byte(self) -> Int:
@@ -248,6 +284,8 @@ struct _Parser(Movable):
             self.case_insensitive,
             self.dot_all,
             self.multi_line,
+            self.unicode,
+            self.extended,
         )
 
     @inline(.always)
@@ -255,9 +293,12 @@ struct _Parser(Movable):
         self.case_insensitive = flags.case_insensitive
         self.dot_all = flags.dot_all
         self.multi_line = flags.multi_line
+        self.unicode = flags.unicode
+        self.extended = flags.extended
 
     @inline(.always)
     def finish_group(mut self) raises:
+        self.skip_ignored()
         if self.peek_byte() != ord(")"):
             raise Error("expected closing parenthesis")
         _ = self.advance_byte()
@@ -304,58 +345,101 @@ struct _Parser(Movable):
             )
         return self.add(RegexNode.Literal(LiteralNode(chr(scalar))))
 
-    def parse_group(mut self) raises -> Int:
-        """Parse a capturing-equivalent or inline-flag group after `(`."""
-        var enclosing_flags = self.flags()
-        if self.peek_byte() != ord("?"):
-            self.capture_count += 1
-            var capture_index = self.capture_count
-            var child = self.parse_or()
-            self.finish_group()
-            self.restore_flags(enclosing_flags)
-            return self.add(
-                RegexNode.Capture(CaptureNode(child, capture_index))
-            )
+    def skip_ignored(mut self):
+        if not self.extended:
+            return
+        while self.pos < self.pattern.byte_length():
+            var byte = self.peek_byte()
+            if byte == ord("#"):
+                while self.peek_byte() >= 0 and self.peek_byte() != 10:
+                    _ = self.advance_byte()
+            elif _unicode_accepts(12, _scalar_at(self.pattern, self.pos)):
+                _ = self.advance_codepoint()
+            else:
+                return
 
+    def parse_capture(
+        mut self, name: String, enclosing: _ParserFlags
+    ) raises -> Int:
+        if name.byte_length() > 0:
+            for previous in self.capture_names:
+                if previous == name:
+                    raise Error("duplicate capture name")
+        self.capture_count += 1
+        self.capture_names.append(name)
+        var index = self.capture_count
+        var child = self.parse_or()
+        self.finish_group()
+        self.restore_flags(enclosing)
+        return self.add(RegexNode.Capture(CaptureNode(child, index)))
+
+    def parse_group(mut self) raises -> Int:
+        var enclosing = self.flags()
+        if self.peek_byte() != ord("?"):
+            return self.parse_capture("", enclosing)
         _ = self.advance_byte()
+        if self.peek_byte() == ord("P") and self.peek_byte_offset(1) == ord(
+            "<"
+        ):
+            _ = self.advance_byte()
+        if self.peek_byte() == ord("<"):
+            _ = self.advance_byte()
+            var name = String()
+            while self.peek_byte() >= 0 and self.peek_byte() != ord(">"):
+                var point = self.advance_codepoint()
+                if not _capture_name_character(
+                    ord(point), name.byte_length() == 0
+                ):
+                    raise Error("invalid capture name")
+                name += point
+            if self.peek_byte() != ord(">") or name.byte_length() == 0:
+                raise Error("expected capture name")
+            _ = self.advance_byte()
+            return self.parse_capture(name, enclosing)
         if self.peek_byte() == ord(":"):
             _ = self.advance_byte()
             var child = self.parse_or()
             self.finish_group()
-            self.restore_flags(enclosing_flags)
+            self.restore_flags(enclosing)
             return child
-
-        var old_flags = self.flags()
-        var flag_count = 0
+        var enabled = True
+        var count = 0
         while True:
             var flag = self.peek_byte()
+            if flag == ord("-"):
+                enabled = False
+                _ = self.advance_byte()
+                continue
             if flag == ord("i"):
-                self.case_insensitive = True
+                self.case_insensitive = enabled
             elif flag == ord("s"):
-                self.dot_all = True
+                self.dot_all = enabled
             elif flag == ord("m"):
-                self.multi_line = True
+                self.multi_line = enabled
+            elif flag == ord("u"):
+                self.unicode = enabled
+            elif flag == ord("x"):
+                self.extended = enabled
             else:
                 break
             _ = self.advance_byte()
-            flag_count += 1
-        if flag_count == 0:
+            count += 1
+        if count == 0:
             raise Error("unsupported group extension")
-
         if self.peek_byte() == ord(")"):
             _ = self.advance_byte()
             return self.add(RegexNode.Empty(EmptyNode()))
         if self.peek_byte() != ord(":"):
             raise Error("expected ':' or ')' after inline flags")
         _ = self.advance_byte()
-
         var child = self.parse_or()
         self.finish_group()
-        self.restore_flags(old_flags)
+        self.restore_flags(enclosing)
         return child
 
     def parse(mut self) raises -> Int:
         var root = self.parse_or()
+        self.skip_ignored()
         if self.pos != self.pattern.byte_length():
             raise Error(String(t"unexpected '{self.peek_codepoint()}'"))
         root = _normalize_regex_ast(self.nodes, root, self.unicode)
@@ -364,6 +448,7 @@ struct _Parser(Movable):
     def parse_or(mut self) raises -> Int:
         var options = List[Int]()
         options.append(self.parse_sequence())
+        self.skip_ignored()
         while self.peek_byte() == ord("|"):
             _ = self.advance_byte()
             options.append(self.parse_sequence())
@@ -375,6 +460,7 @@ struct _Parser(Movable):
     def parse_sequence(mut self) raises -> Int:
         var items = List[Int]()
         while True:
+            self.skip_ignored()
             var ch = self.peek_byte()
             if ch < 0 or ch == ord("|") or ch == ord(")"):
                 break
@@ -388,6 +474,7 @@ struct _Parser(Movable):
 
     def parse_repeat(mut self) raises -> Int:
         var child = self.parse_primary()
+        self.skip_ignored()
         var ch = self.peek_byte()
         if _is_repeat_operator(ch) and self.nodes[child].isa[ZeroWidthNode]():
             raise Error("a zero-width assertion cannot be repeated")
@@ -404,12 +491,15 @@ struct _Parser(Movable):
             _ = self.advance_byte()
             var minimum = self.parse_number()
             var maximum = minimum
+            self.skip_ignored()
             if self.peek_byte() == ord(","):
                 _ = self.advance_byte()
+                self.skip_ignored()
                 if self.peek_byte() == ord("}"):
                     maximum = -1
                 else:
                     maximum = self.parse_number()
+            self.skip_ignored()
             if self.peek_byte() != ord("}"):
                 raise Error("expected closing brace in repetition")
             _ = self.advance_byte()
@@ -420,6 +510,7 @@ struct _Parser(Movable):
 
     def add_repeat(mut self, child: Int, minimum: Int, maximum: Int) -> Int:
         var greedy = True
+        self.skip_ignored()
         if self.peek_byte() == ord("?"):
             _ = self.advance_byte()
             greedy = False
@@ -428,6 +519,7 @@ struct _Parser(Movable):
         )
 
     def parse_number(mut self) raises -> Int:
+        self.skip_ignored()
         if not (ord("0") <= self.peek_byte() <= ord("9")):
             raise Error("expected a repetition count")
         var value = 0
@@ -454,8 +546,34 @@ struct _Parser(Movable):
         return self.hex_digit_value(first) * 16 + self.hex_digit_value(second)
 
     def parse_escaped_byte(mut self, escaped: Int) raises -> Int:
-        if escaped == ord("x"):
-            return self.parse_hex_byte()
+        if escaped == ord("x") or escaped == ord("u") or escaped == ord("U"):
+            if self.peek_byte() == ord("{"):
+                _ = self.advance_byte()
+                var scalar = 0
+                var digits = 0
+                while self.peek_byte() >= 0 and self.peek_byte() != ord("}"):
+                    scalar = scalar * 16 + self.hex_digit_value(
+                        self.advance_byte()
+                    )
+                    digits += 1
+                    if scalar > 0x10FFFF or digits > 6:
+                        raise Error("Unicode escape is out of range")
+                if (
+                    self.peek_byte() != ord("}")
+                    or digits == 0
+                    or 0xD800 <= scalar <= 0xDFFF
+                ):
+                    raise Error("invalid Unicode escape")
+                _ = self.advance_byte()
+                return scalar
+            if escaped == ord("x"):
+                return self.parse_hex_byte()
+            var scalar = 0
+            for _ in range(4 if escaped == ord("u") else 8):
+                scalar = scalar * 16 + self.hex_digit_value(self.advance_byte())
+            if scalar > 0x10FFFF or 0xD800 <= scalar <= 0xDFFF:
+                raise Error("invalid Unicode escape")
+            return scalar
         if escaped == ord("n"):
             return ord("\n")
         if escaped == ord("r"):
@@ -468,48 +586,221 @@ struct _Parser(Movable):
             return 12
         return escaped
 
-    def property_ranges(
-        mut self, mut lows: List[Int], mut highs: List[Int], negated: Bool
-    ) raises:
-        if not self.unicode or self.peek_byte() != ord("{"):
-            raise Error(
-                "Unicode properties require unicode=True and a braced property"
-                " name"
-            )
+    def property_name(mut self) raises -> String:
+        if not self.unicode:
+            raise Error("Unicode properties require Unicode mode")
+        if self.peek_byte() != ord("{"):
+            if not self.is_ascii_letter(self.peek_byte()):
+                raise Error("expected Unicode property name")
+            return String(self.advance_codepoint())
         _ = self.advance_byte()
         var name = String()
         while self.peek_byte() >= 0 and self.peek_byte() != ord("}"):
             name += self.advance_codepoint()
-        if self.peek_byte() != ord("}") or (name != "L" and name != "Letter"):
-            raise Error("unsupported Unicode property; supported: L, Letter")
+        if self.peek_byte() != ord("}"):
+            raise Error("unclosed Unicode property")
         _ = self.advance_byte()
-        var term_lows = List[Int]()
-        var term_highs = List[Int]()
-        _append_property_ranges(_UNICODE_LETTER, term_lows, term_highs)
-        if self.case_insensitive:
-            _close_unicode_ranges(term_lows, term_highs)
+        return name
+
+    def property_set(mut self, name: String, negated: Bool) raises -> _ClassSet:
+        var index = _named_property_id(name)
+        if index < 0:
+            raise Error("unknown Unicode property: " + name)
+        var result = _empty_class_set()
+        _append_named_property_ranges(index, result.lows, result.highs)
+        self.fold_class(result)
         if negated:
-            _complement_unicode_ranges(term_lows, term_highs)
-        for i in range(len(term_lows)):
-            _append_range(lows, highs, term_lows[i], term_highs[i])
+            _complement_unicode_ranges(result.lows, result.highs)
+        return result^
 
     def parse_property(mut self, negated: Bool) raises -> Int:
-        var lows = List[Int]()
-        var highs = List[Int]()
-        self.property_ranges(lows, highs, negated)
+        var name = self.property_name()
+        var index = _named_property_id(name)
+        if index < 0:
+            raise Error("unknown Unicode property: " + name)
         if not self.case_insensitive:
-            return self.add(
-                RegexNode.CharClass(CharClassNode(17 if negated else 16))
+            var normalized = _normalize_property_name(name)
+            var kind = (
+                16 if normalized == "l"
+                or normalized == "letter" else 18 + index * 2
             )
-        return _lower_unicode_class(self.nodes, lows, highs)
+            return self.add(
+                RegexNode.CharClass(CharClassNode(kind + Int(negated)))
+            )
+        var result = self.property_set(name, negated)
+        return _lower_unicode_class(self.nodes, result.lows, result.highs)
+
+    def fold_class(mut self, mut value: _ClassSet):
+        if not self.case_insensitive:
+            return
+        if self.unicode:
+            _close_unicode_ranges(value.lows, value.highs)
+        else:
+            var original_lows = value.lows.copy()
+            var original_highs = value.highs.copy()
+            for i in range(len(original_lows)):
+                var low = max(65, original_lows[i])
+                var high = min(90, original_highs[i])
+                if low <= high:
+                    _append_range(value.lows, value.highs, low + 32, high + 32)
+                low = max(97, original_lows[i])
+                high = min(122, original_highs[i])
+                if low <= high:
+                    _append_range(value.lows, value.highs, low - 32, high - 32)
+
+    def posix_set(mut self) raises -> _ClassSet:
+        _ = self.advance_byte()
+        _ = self.advance_byte()
+        var negated = self.peek_byte() == ord("^")
+        if negated:
+            _ = self.advance_byte()
+        var name = String()
+        while self.peek_byte() >= 0 and self.peek_byte() != ord(":"):
+            name += chr(self.advance_byte())
+        if self.peek_byte() != ord(":") or self.peek_byte_offset(1) != ord("]"):
+            raise Error("unclosed POSIX class")
+        _ = self.advance_byte()
+        _ = self.advance_byte()
+        var result = _empty_class_set()
+        for byte in range(128):
+            var lower = 97 <= byte <= 122
+            var upper = 65 <= byte <= 90
+            var digit = 48 <= byte <= 57
+            var space = byte == 32 or 9 <= byte <= 13
+            var accepted: Bool
+            if name == "alpha":
+                accepted = lower or upper
+            elif name == "alnum":
+                accepted = lower or upper or digit
+            elif name == "ascii":
+                accepted = True
+            elif name == "blank":
+                accepted = byte == 32 or byte == 9
+            elif name == "cntrl":
+                accepted = byte < 32 or byte == 127
+            elif name == "digit":
+                accepted = digit
+            elif name == "graph":
+                accepted = 33 <= byte <= 126
+            elif name == "lower":
+                accepted = lower
+            elif name == "print":
+                accepted = 32 <= byte <= 126
+            elif name == "punct":
+                accepted = 33 <= byte <= 126 and not (lower or upper or digit)
+            elif name == "space":
+                accepted = space
+            elif name == "upper":
+                accepted = upper
+            elif name == "word":
+                accepted = lower or upper or digit or byte == 95
+            elif name == "xdigit":
+                accepted = digit or 65 <= byte <= 70 or 97 <= byte <= 102
+            else:
+                raise Error("unknown POSIX class")
+            if accepted:
+                _append_range(result.lows, result.highs, byte, byte)
+        self.fold_class(result)
+        if negated:
+            _complement_unicode_ranges(
+                result.lows, result.highs, 0x10FFFF if self.unicode else 255
+            )
+        return result^
+
+    def class_atom(mut self) raises -> _ClassSet:
+        if self.peek_byte() == ord("["):
+            if self.peek_byte_offset(1) == ord(":"):
+                return self.posix_set()
+            _ = self.advance_byte()
+            return self.class_ranges()
+        var scalar = ord(self.advance_codepoint())
+        if scalar == ord("\\"):
+            if self.peek_byte() < 0:
+                raise Error("incomplete class escape")
+            var escaped = self.advance_byte()
+            if escaped == ord("p") or escaped == ord("P"):
+                var name = self.property_name()
+                return self.property_set(name, escaped == ord("P"))
+            var kind = _escaped_class_kind(escaped)
+            if kind >= 0:
+                var result = _empty_class_set()
+                if self.unicode:
+                    _unicode_shorthand_ranges(
+                        result.lows, result.highs, kind, self.case_insensitive
+                    )
+                else:
+                    _append_class_kind_ranges(result.lows, result.highs, kind)
+                return result^
+            scalar = self.parse_escaped_byte(escaped)
+        var result = _empty_class_set()
+        result.scalar = scalar
+        _append_range(result.lows, result.highs, scalar, scalar)
+        return result^
+
+    def class_operator(self) -> Bool:
+        var byte = self.peek_byte()
+        return (
+            byte == ord("&") or byte == ord("-") or byte == ord("~")
+        ) and self.peek_byte_offset(1) == byte
+
+    def class_union(mut self) raises -> _ClassSet:
+        var result = _empty_class_set()
+        self.skip_ignored()
+        while (
+            self.peek_byte() >= 0
+            and self.peek_byte() != ord("]")
+            and not self.class_operator()
+        ):
+            var term = self.class_atom()
+            self.skip_ignored()
+            if (
+                term.scalar >= 0
+                and self.peek_byte() == ord("-")
+                and self.peek_byte_offset(1) != ord("-")
+                and self.peek_byte_offset(1) != ord("]")
+            ):
+                _ = self.advance_byte()
+                self.skip_ignored()
+                var end = self.class_atom()
+                if end.scalar < 0 or term.scalar > end.scalar:
+                    raise Error("invalid character class range")
+                term.highs[0] = end.scalar
+            if term.scalar >= 0:
+                self.fold_class(term)
+            _class_union(result, term)
+            self.skip_ignored()
+        return result^
+
+    def class_ranges(mut self) raises -> _ClassSet:
+        self.skip_ignored()
+        var negated = self.peek_byte() == ord("^")
+        if negated:
+            _ = self.advance_byte()
+        var result = self.class_union()
+        while self.class_operator():
+            var operation = self.advance_byte()
+            _ = self.advance_byte()
+            var right = self.class_union()
+            if operation == ord("&"):
+                result = _class_intersection(result, right)
+            elif operation == ord("-"):
+                result = _class_difference(result, right)
+            else:
+                var first = _class_difference(result, right)
+                var second = _class_difference(right, result)
+                _class_union(first, second)
+                result = first^
+        if self.peek_byte() != ord("]"):
+            raise Error("unclosed bracket class")
+        _ = self.advance_byte()
+        if negated:
+            _complement_unicode_ranges(
+                result.lows, result.highs, 0x10FFFF if self.unicode else 255
+            )
+        return result^
 
     def parse_bracket_class(mut self) raises -> Int:
-        # Opening '[' has already been consumed.
-        var negated = False
-        if self.peek_byte() == ord("^"):
-            negated = True
-            _ = self.advance_byte()
-
+        # Preserve the existing compact form for standalone shorthand classes.
         if (
             self.unicode
             and self.peek_byte() == ord("\\")
@@ -517,128 +808,37 @@ struct _Parser(Movable):
         ):
             var shorthand = _escaped_class_kind(self.peek_byte_offset(1))
             if shorthand >= 0:
-                var positive = shorthand <= 3
-                var kind = (
-                    10 + shorthand - 1 if positive else 13 + shorthand - 7
-                )
-                if negated:
-                    kind += 3 if positive else -3
                 for _ in range(3):
                     _ = self.advance_byte()
-                return self.add(RegexNode.CharClass(CharClassNode(kind)))
-
-        var lows = List[Int]()
-        var highs = List[Int]()
-        var source_lows = List[Int]()
-        var source_highs = List[Int]()
-        while self.peek_byte() != ord("]"):
-            if self.peek_byte() < 0:
-                raise Error("expected closing bracket")
-
-            var first = self.advance_codepoint()
-            var low: Int
-            if first == "\\":
-                if self.peek_byte() < 0:
-                    raise Error("incomplete escape in bracket class")
-                var escaped = ord(self.advance_codepoint())
-                var class_kind = _escaped_class_kind(escaped)
-                if class_kind >= 0:
-                    if self.unicode:
-                        _append_class_kind_ranges(
-                            source_lows, source_highs, class_kind
+                return self.add(
+                    RegexNode.CharClass(
+                        CharClassNode(
+                            10 + shorthand - 1 if shorthand
+                            <= 3 else 13 + shorthand - 7
                         )
-                        _unicode_shorthand_ranges(
-                            lows, highs, class_kind, self.case_insensitive
-                        )
-                    else:
-                        _append_class_kind_ranges(lows, highs, class_kind)
-                    continue
-                if escaped == ord("p") or escaped == ord("P"):
-                    self.property_ranges(lows, highs, escaped == ord("P"))
-                    continue
-                low = self.parse_escaped_byte(escaped)
-            else:
-                low = ord(first)
-
-            var high = low
-            if self.peek_byte() == ord("-") and self.peek_byte_offset(1) != ord(
-                "]"
-            ):
-                _ = self.advance_byte()
-                if self.peek_byte() < 0:
-                    raise Error("expected range endpoint")
-                var last = self.advance_codepoint()
-                if last == "]":
-                    raise Error("expected range endpoint")
-                if last == "\\":
-                    if self.peek_byte() < 0:
-                        raise Error("expected range endpoint")
-                    var escaped_last = ord(self.advance_codepoint())
-                    if (
-                        escaped_last == ord("d")
-                        or escaped_last == ord("w")
-                        or escaped_last == ord("s")
-                    ):
-                        raise Error("invalid range endpoint")
-                    high = self.parse_escaped_byte(escaped_last)
-                else:
-                    high = ord(last)
-                if low > high:
-                    raise Error("descending bracket range")
-            if self.unicode:
-                _append_range(source_lows, source_highs, low, high)
-            if self.unicode and self.case_insensitive:
-                var term_lows = List[Int]()
-                var term_highs = List[Int]()
-                _append_range(term_lows, term_highs, low, high)
-                _close_unicode_ranges(term_lows, term_highs)
-                for index in range(len(term_lows)):
-                    _append_range(
-                        lows, highs, term_lows[index], term_highs[index]
                     )
-            else:
-                _append_range(lows, highs, low, high)
-            if self.case_insensitive and not self.unicode:
-                var upper_low = max(low, ord("A"))
-                var upper_high = min(high, ord("Z"))
-                if upper_low <= upper_high:
-                    _append_range(
-                        lows,
-                        highs,
-                        upper_low + ord("a") - ord("A"),
-                        upper_high + ord("a") - ord("A"),
-                    )
-                var lower_low = max(low, ord("a"))
-                var lower_high = min(high, ord("z"))
-                if lower_low <= lower_high:
-                    _append_range(
-                        lows,
-                        highs,
-                        lower_low - (ord("a") - ord("A")),
-                        lower_high - (ord("a") - ord("A")),
-                    )
-
-        if len(lows) == 0:
-            raise Error("empty bracket class")
-        _ = self.advance_byte()
-        if not self.unicode and len(lows) > MAX_CLASS_RANGES:
-            raise Error("too many bracket class ranges")
+                )
+        var value = self.class_ranges()
         if self.unicode:
-            # Every term is already fold-closed, including negative shorthand
-            # terms. Union preserves closure; only outer negation remains.
-            if negated:
-                _complement_unicode_ranges(lows, highs)
-            return _lower_unicode_class(self.nodes, lows, highs)
-        var static_lows = StaticTuple[Int, MAX_CLASS_RANGES]()
-        var static_highs = StaticTuple[Int, MAX_CLASS_RANGES]()
-        for i in range(len(lows)):
-            static_lows[i] = lows[i]
-            static_highs[i] = highs[i]
-        return self.add(
-            RegexNode.BracketClass(
-                BracketClassNode(static_lows, static_highs, len(lows), negated)
+            return _lower_unicode_class(self.nodes, value.lows, value.highs)
+        var branches = List[Int]()
+        for start in range(0, max(1, len(value.lows)), MAX_CLASS_RANGES):
+            var lows = StaticTuple[Int, MAX_CLASS_RANGES]()
+            var highs = StaticTuple[Int, MAX_CLASS_RANGES]()
+            var count = min(MAX_CLASS_RANGES, len(value.lows) - start)
+            for i in range(count):
+                if value.highs[start + i] > 255:
+                    raise Error("byte class endpoint exceeds 255")
+                lows[i] = value.lows[start + i]
+                highs[i] = value.highs[start + i]
+            branches.append(
+                self.add(
+                    RegexNode.BracketClass(
+                        BracketClassNode(lows, highs, count, False)
+                    )
+                )
             )
-        )
+        return _chunk_nodes(self.nodes, branches, True)
 
     def parse_primary(mut self) raises -> Int:
         var first = self.peek_byte()
@@ -703,6 +903,22 @@ struct _Parser(Movable):
                         )
                     )
                 return self.add(RegexNode.CharClass(CharClassNode(class_kind)))
+            if escaped == "x" or escaped == "u" or escaped == "U":
+                var byte_escape = escaped == "x"
+                var scalar = self.parse_escaped_byte(ord(escaped))
+                if not self.unicode and scalar > 127 and byte_escape:
+                    if scalar > 255:
+                        raise Error("byte escape exceeds 255")
+                    var lows = StaticTuple[Int, MAX_CLASS_RANGES]()
+                    var highs = StaticTuple[Int, MAX_CLASS_RANGES]()
+                    lows[0] = scalar
+                    highs[0] = scalar
+                    return self.add(
+                        RegexNode.BracketClass(
+                            BracketClassNode(lows, highs, 1, False)
+                        )
+                    )
+                return self.add_literal(scalar)
             if escaped == "p" or escaped == "P":
                 return self.parse_property(escaped == "P")
             if escaped == "b":
@@ -763,6 +979,15 @@ struct _Parser(Movable):
 
         while True:
             first = self.peek_byte()
+            if (
+                self.extended
+                and first >= 0
+                and (
+                    first == 35
+                    or _unicode_accepts(12, ord(self.peek_codepoint()))
+                )
+            ):
+                break
             if (
                 first < 0
                 or first == ord("|")

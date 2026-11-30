@@ -159,21 +159,12 @@ def _accepts_class[kind: Int](value: Int) -> Bool:
 @inline(.always)
 def _utf8_codepoint_width(text: StringSpan, start: Int) -> Int:
     """Return the UTF-8 code-point width at a leading byte, or zero."""
-    if start >= text.byte_length():
+    var scalar = _scalar_at(text, start)
+    if scalar < 0:
         return 0
-    var first = Int(text.as_bytes()[start])
-    if first < 0x80:
-        return 1
-    if first < 0xC2:
-        # Continuation bytes and overlong two-byte prefixes are not starts.
-        return 0
-    if first < 0xE0:
-        return 2 if start + 2 <= text.byte_length() else 0
-    if first < 0xF0:
-        return 3 if start + 3 <= text.byte_length() else 0
-    if first < 0xF5:
-        return 4 if start + 4 <= text.byte_length() else 0
-    return 0
+    return 1 if scalar < 128 else (
+        2 if scalar < 0x800 else (3 if scalar < 0x10000 else 4)
+    )
 
 
 @inline(.always)

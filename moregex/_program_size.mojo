@@ -15,8 +15,8 @@ def _program_states(nodes: List[RegexNode], root: Int) -> Int:
             return min(MAX_PROGRAM_STATES + 1, literal.value.byte_length())
         case .CharClass(ref kind):
             # Unicode sets are lowered only when compiling their bytecode.
-            return 2 if kind.kind >= 10 else (
-                16 if kind.kind == 5 or kind.kind == 6 else 1
+            return 10 if kind.kind >= 10 else (
+                10 if kind.kind == 5 or kind.kind == 6 else 1
             )
         case .BracketClass(_) | .ZeroWidth(_):
             return 1

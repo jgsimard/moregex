@@ -31,7 +31,7 @@ regex = { path = "wild/bibleref.txt" }
 haystack = { path = "opensubtitles/en-huge.txt" }
 unicode = true
 count = 874
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 Runs the bible ref regex on a very long haystack.
 '''
@@ -47,7 +47,7 @@ II Ki. 3:12-14, 25
 '''
 unicode = true
 count = 30
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 Does the same as `long`, but on a very short haystack. PCRE2 does better here
 than in the long case, since the entirety of this benchmark is basically 1)
@@ -78,7 +78,7 @@ regex = { path = "wild/bibleref.txt" }
 haystack = { path = "opensubtitles/en-huge.txt" }
 unicode = true
 count = 874
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 This provides an interesting counter-balance to the `short` benchmark. Namely,
 here, our haystacks are all short but the regex crate does quite a bit better

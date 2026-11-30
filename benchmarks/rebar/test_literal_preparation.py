@@ -32,9 +32,13 @@ class LiteralPreparationTests(unittest.TestCase):
                 with self.assertRaises(subprocess.CalledProcessError) as error:
                     manage.prepare_literal_data(oversized, digest.hexdigest(), version)
                 self.assertIn(b"100 MiB", error.exception.stderr)
+                wide = manage.prepare_literal_data("'abcdefghi|appliquéing", digest.hexdigest(), version)
+                self.assertGreater(wide["profile"][0], 0)
+                self.assertEqual(wide["profile"][1:], [39, 195])
             source = build / "check.mojo"
             source.write_text(
                 f"from {prepared['module']} import program\n"
+                f"from {wide['module']} import program as wide_program\n"
                 "from moregex._trie import _trie_count, _trie_find, _trie_full\n"
                 "from std.testing import assert_equal\n"
                 "def main() raises:\n"
@@ -48,6 +52,7 @@ class LiteralPreparationTests(unittest.TestCase):
                 "    assert_equal(hit.unsafe_value().pattern, 0)\n"
                 "    assert_equal(_trie_full(data, \"ab\"), True)\n"
                 "    assert_equal(_trie_full(data, \"abc\"), False)\n"
+                f"    assert_equal(_trie_count[True, {wide['profile'][0]}, 39, 195, True](wide_program(), \"'abcdefghi appliquéing\"), 22)\n"
             )
             manage.call(["pixi", "run", "-e", "dev", "mojo", "run", "-Werror",
                          "-I", manage.ROOT, "-I", build / "literal-data", source])

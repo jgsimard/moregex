@@ -6,6 +6,7 @@ from ._unicode_properties import (
     _UNICODE_FLAG_LETTER,
     _unicode_property_flags,
 )
+from ._unicode_property_names import _named_property_contains
 
 comptime CHAR_UNICODE_WORD = 10
 comptime CHAR_UNICODE_DIGIT = 11
@@ -47,6 +48,11 @@ def _scalar_at(text: StringSpan, position: Int) -> Int:
 def _unicode_accepts(kind: Int, scalar: Int) -> Bool:
     if scalar < 0:
         return False
+    if kind == 5 or kind == 6:
+        return kind == 6 or scalar != 10
+    if kind >= 18:
+        var member = _named_property_contains((kind - 18) // 2, scalar)
+        return not member if (kind - 18) & 1 else member
     if scalar < 128:
         var letter = 65 <= scalar <= 90 or 97 <= scalar <= 122
         var digit = 48 <= scalar <= 57

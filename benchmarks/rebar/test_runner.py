@@ -23,8 +23,8 @@ def klv(**overrides):
         "max-warmup-time": "1000000000",
     }
     fields.update({key.replace("_", "-"): value for key, value in overrides.items()})
-    return b"".join(key.encode() + b":" + str(len(value.encode())).encode() + b":"
-                    + value.encode() + b"\n" for key, value in fields.items())
+    return b"".join(key.encode() + b":" + str(len(value if isinstance(value, bytes) else value.encode())).encode() + b":"
+                    + (value if isinstance(value, bytes) else value.encode()) + b"\n" for key, value in fields.items())
 
 
 class RunnerTests(unittest.TestCase):
@@ -74,6 +74,10 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(len(samples), 3)
         self.assertTrue(all(count == 4 for _, count in samples))
 
+    def test_invalid_utf8_haystack_is_preserved(self):
+        samples = self.samples(haystack=b"\xffSherlock Holmes\xc3")
+        self.assertTrue(all(count == 1 for _, count in samples))
+
     def test_reject_unsupported_and_malformed_requests(self):
         invalid = [
             klv(model="compile"), klv(unicode="true"), klv(pattern="other"),
@@ -88,11 +92,26 @@ class RunnerTests(unittest.TestCase):
 
 
 class UpstreamSuiteTests(unittest.TestCase):
-    def test_excluded_groups_are_absent_from_measurements(self):
+    def test_all_matching_cases_enable_moregex(self):
+        definitions = manage.SUITE / "definitions"
+        cases = {f"{path.relative_to(definitions).with_suffix('').as_posix()}/{bench['name']}": bench
+                 for path in definitions.rglob("*.toml")
+                 for bench in manage.tomllib.loads(path.read_text())["bench"]}
+        matching = {name for name, bench in cases.items() if bench["model"] != "compile"}
+        self.assertEqual(len(matching), 321)
+        enabled = {name for name, bench in cases.items() if "moregex" in bench["engines"]}
+        self.assertEqual(enabled, matching)
+        excluded = {item["name"] for item in manage.unsupported() if item["engine"] == "moregex"}
+        self.assertEqual(excluded, set(cases) - matching)
+        self.assertEqual(len(excluded), 39)
+
+    def test_all_upstream_groups_are_present_in_measurements(self):
         groups = manage.measurement_groups([])
-        self.assertEqual(len(groups), 66)
+        self.assertEqual(len(groups), 68)
         self.assertTrue(set(manage.excluded_groups()).isdisjoint(groups))
         self.assertIn("dictionary/search", groups)
+        self.assertIn("aho-corasick/dictionary", groups)
+        self.assertIn("aho-corasick/compile", groups)
 
     def test_root_and_nested_group_filters(self):
         args = ["-f", "^(?:captures|test/unicode/letter)/",
@@ -111,7 +130,7 @@ class UpstreamSuiteTests(unittest.TestCase):
         self.assertEqual(len({row[0] for row in selected}), 4)
         self.assertEqual({row[2] for row in selected}, {"moregex", "rust/regex"})
 
-    def test_opt_filters_include_rust_only_group(self):
+    def test_opt_filters_include_newly_supported_group(self):
         args = ["-f", "^opt/prefilter/", "-f", "^opt/nfa-sparse/", "-F", "casei"]
         groups = manage.measurement_groups(args)
         self.assertEqual(groups, ["opt/nfa-sparse", "opt/prefilter"])
@@ -124,9 +143,9 @@ class UpstreamSuiteTests(unittest.TestCase):
             self.assertTrue(all(row[0].startswith(group + "/") for row in rows))
             selected.extend(rows)
             if group == "opt/nfa-sparse":
-                self.assertEqual(len(rows), 2)
-                self.assertTrue(all(row[2] == "rust/regex" for row in rows))
-        self.assertEqual(len(selected), 8)
+                self.assertEqual(len(rows), 4)
+                self.assertEqual({row[2] for row in rows}, {"moregex", "rust/regex"})
+        self.assertEqual(len(selected), 10)
         self.assertEqual(len({row[0] for row in selected}), 5)
 
     def test_group_filters_preserve_selected_names_models_and_engines(self):
@@ -154,10 +173,10 @@ class UpstreamSuiteTests(unittest.TestCase):
         # and flags, rather than reconstructing its TOML semantics.
         definitions = manage.SUITE / "definitions"
         paths = sorted(definitions.rglob("*.toml"))
-        self.assertEqual(len(paths), 66)
+        self.assertEqual(len(paths), 68)
         names = [f"{path.relative_to(definitions).with_suffix('').as_posix()}/{bench['name']}" for path in paths
                  for bench in manage.tomllib.loads(path.read_text())["bench"]]
-        self.assertEqual(len(names), 352)
+        self.assertEqual(len(names), 360)
         for name in names:
             with self.subTest(name=name):
                 original = manage.tool("klv", "-d", manage.UPSTREAM / "benchmarks", name,

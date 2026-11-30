@@ -151,6 +151,7 @@ struct Regex(ImplicitlyCopyable):
     var capture_root: Int
     var capture_count: Int
     var uses_table: Bool
+    var capture_names: List[String]
 
     def _parse(
         mut self,
@@ -200,6 +201,7 @@ struct Regex(ImplicitlyCopyable):
         try:
             var parsed_root = parser.parse()
             self.capture_count = parser.capture_count
+            self.capture_names = parser.capture_names.copy()
             self.uses_table = _uses_table(parser.nodes, self.capture_count)
             if self.capture_count > 0:
                 self.capture_root = parsed_root
@@ -239,6 +241,7 @@ struct Regex(ImplicitlyCopyable):
         self.capture_root = 0
         self.capture_count = 0
         self.uses_table = False
+        self.capture_names = List[String]()
         self._parse(pattern, case_insensitive, unicode)
 
     def __init__(
@@ -288,6 +291,7 @@ struct Regex(ImplicitlyCopyable):
         self.capture_root = copy.capture_root
         self.capture_count = copy.capture_count
         self.uses_table = copy.uses_table
+        self.capture_names = copy.capture_names.copy()
 
     def __init__(out self, *, deinit move: Self):
         self.nodes = move.nodes^
@@ -297,6 +301,7 @@ struct Regex(ImplicitlyCopyable):
         self.capture_root = move.capture_root
         self.capture_count = move.capture_count
         self.uses_table = move.uses_table
+        self.capture_names = move.capture_names^
 
 
 def _static_source_is_root_literal[regex: Regex]() -> Bool:

@@ -23,6 +23,7 @@ import test.test_trie_tables as test_trie_tables
 import test.test_dfa as test_dfa
 import test.test_literal_filter as test_literal_filter
 import test.test_finite_prefix as test_finite_prefix
+import test.test_features as test_features
 
 
 def main() raises:
@@ -91,4 +92,7 @@ def main() raises:
         tests.run(
             "test/test_finite_prefix.mojo", test_finite_prefix.run_tests[True]
         )
+
+    comptime if module_selected["test_features"]():
+        tests.run("test/test_features.mojo", test_features.run_tests[True])
     tests^.finish()

@@ -41,4 +41,4 @@ name = "multi-captures-ascii"
 regex = { path = "wild/parol-veryl.txt", per-line = "pattern" }
 haystack = { path = "wild/parol-veryl.vl" }
 count = 124_800
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]

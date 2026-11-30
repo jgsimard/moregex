@@ -42,7 +42,7 @@ regex = '[\p{math}&&\u{10000}-\u{10FFFF}]{10,}'
 haystack = '𝛃𝛃𝛃𝛃𝛃𝛃𝛃𝛃𝛃'
 unicode = true
 count = 0
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 Same idea as `too-small-ascii`, but for Unicode.
 

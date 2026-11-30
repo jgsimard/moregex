@@ -233,7 +233,7 @@ regex = '\pL'
 haystack = { path = "sherlock.txt" }
 unicode = true
 count = 447_175
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 
 [[bench]]
 model = "count-spans"
@@ -242,7 +242,7 @@ regex = '\p{Lu}'
 haystack = { path = "sherlock.txt" }
 unicode = true
 count = 14_180
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 
 [[bench]]
 model = "count-spans"
@@ -251,7 +251,7 @@ regex = '\p{Ll}'
 haystack = { path = "sherlock.txt" }
 unicode = true
 count = 432_995
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 
 [[bench]]
 model = "count-spans"

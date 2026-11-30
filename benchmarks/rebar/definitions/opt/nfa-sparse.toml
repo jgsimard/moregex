@@ -90,7 +90,7 @@ regex = '[0-24-68-9A-CE-GI-KM-OQ-SU-WY-Za-ce-gi-km-oq-su-wy-z]{100,}(?-u:[\x80-\
 unicode = true
 haystack = { contents = "01245689ABCEFGIJKMNOQRSUVWYZabcefgijkmnoqrsuvwyz", repeat = 2_000, prepend = "💩" }
 count = 0
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 This benchmark compares the new NFA compiler with the old one, where the
 regex is constructed in a way to force the old NFA compiler to produce a byte
@@ -135,7 +135,7 @@ regex = '[0-24-68-9A-CE-GI-KM-OQ-SU-WY-Za-ce-gi-km-oq-su-wy-z]{100,}(?-u:[\x00-\
 unicode = true
 haystack = { contents = "01245689ABCEFGIJKMNOQRSUVWYZabcefgijkmnoqrsuvwyz", repeat = 2_000, prepend = "💩" }
 count = 0
-engines = ["rust/regex"]
+engines = ["moregex", "rust/regex"]
 analysis = '''
 This is like the byte oriented benchmark above, except it tweaks the regex to
 use `\x00-\x29` instead of `\x80-\xFF`. The former is ASCII, and thus valid

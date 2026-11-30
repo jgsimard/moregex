@@ -36,6 +36,8 @@ from ._nfa import (
     _nfa_find_from,
     _nfa_match_captures_at,
 )
+from ._capture_names import _encode_capture_names, _capture_name_index
+from ._table import _freeze
 from ._syntax import Regex
 from ._large import _large_find
 from ._delimited import _find_literal_delimited, _literal_delimited_plan
@@ -45,6 +47,7 @@ struct RegexMatch[capture_count: Int](ImplicitlyCopyable):
     """Byte offsets for a full match and its numbered capture groups."""
 
     var _offsets: _CaptureOffsets[Self.capture_count]
+    var _names: StaticString
 
     @inline(.always)
     def __init__(
@@ -53,10 +56,12 @@ struct RegexMatch[capture_count: Int](ImplicitlyCopyable):
         ends: StaticTuple[Int, Self.capture_count + 1],
     ):
         self._offsets = _CaptureOffsets[Self.capture_count](starts, ends)
+        self._names = ""
 
     @inline(.always)
     def __init__(out self, offsets: _CaptureOffsets[Self.capture_count]):
         self._offsets = offsets
+        self._names = ""
 
     @inline(.always)
     def group_count(self) -> Int:
@@ -120,6 +125,45 @@ struct RegexMatch[capture_count: Int](ImplicitlyCopyable):
         if start < 0:
             return None
         return String(text[byte = start : self._offsets.ends[group]])
+
+    def start(self, group: String) raises -> Int:
+        return self.start(_capture_name_index(self._names, group))
+
+    def end(self, group: String) raises -> Int:
+        return self.end(_capture_name_index(self._names, group))
+
+    def span(self, group: String) raises -> Tuple[Int, Int]:
+        return self.span(_capture_name_index(self._names, group))
+
+    def group(self, text: String, group: String) raises -> String:
+        return self.group(text, _capture_name_index(self._names, group))
+
+    def group_optional(
+        self, text: String, group: String
+    ) raises -> Optional[String]:
+        return self.group_optional(
+            text, _capture_name_index(self._names, group)
+        )
+
+    def group_span[
+        origin: ImmOrigin
+    ](self, text: StringSpan[origin], group: String) raises -> StringSpan[
+        origin
+    ]:
+        return self.group_span(text, _capture_name_index(self._names, group))
+
+    def group_bytes(
+        self, text: Span[UInt8, _], group: Int = 0
+    ) raises -> List[UInt8]:
+        var begin = self.start(group)
+        if begin < 0:
+            raise Error("capture did not participate")
+        return List[UInt8](text[begin : self.end(group)])
+
+    def group_bytes(
+        self, text: Span[UInt8, _], group: String
+    ) raises -> List[UInt8]:
+        return self.group_bytes(text, _capture_name_index(self._names, group))
 
 
 def _is_byte_capture_atom[nodes: List[RegexNode], node_index: Int]() -> Bool:
@@ -1203,7 +1247,7 @@ def _prefilter_start[regex: Regex](text: StringSpan, start: Int) -> Int:
 
 
 @inline(.always)
-def find_span[
+def _find_numbered_span[
     regex: Regex
 ](text: StringSpan, start: Int = 0) -> Optional[
     RegexMatch[regex.capture_count]
@@ -1290,6 +1334,19 @@ def find_span[
         starts[0] = result.start
         ends[0] = result.end
         return RegexMatch[regex.capture_count](starts, ends)
+
+
+@inline(.always)
+def find_span[
+    regex: Regex
+](text: StringSpan, start: Int = 0) -> Optional[
+    RegexMatch[regex.capture_count]
+]:
+    var result = _find_numbered_span[regex](text, start)
+    if result:
+        comptime names = _encode_capture_names(regex.capture_names)
+        result.unsafe_value()._names = _freeze[names]()
+    return result^
 
 
 @inline(.always)
@@ -1384,3 +1441,32 @@ def finditer_span[patterns: RegexSet](text: StringSpan) -> List[PatternMatch]:
 
 def finditer[patterns: RegexSet](text: String) -> List[PatternMatch]:
     return findall_span[patterns](text)
+
+
+from ._set import PatternCaptures, _set_find_captures
+
+
+def find_captures[
+    patterns: RegexSet
+](text: String, start: Int = 0) -> Optional[PatternCaptures]:
+    return _set_find_captures[patterns](text, start)
+
+
+def find_captures_span[
+    patterns: RegexSet
+](text: StringSpan, start: Int = 0) -> Optional[PatternCaptures]:
+    return _set_find_captures[patterns](text, start)
+
+
+def find_captures[
+    regex: Regex
+](text: String, start: Int = 0) -> Optional[RegexMatch[regex.capture_count]]:
+    return find[regex](text, start)
+
+
+def find_captures_span[
+    regex: Regex
+](text: StringSpan, start: Int = 0) -> Optional[
+    RegexMatch[regex.capture_count]
+]:
+    return find_span[regex](text, start)

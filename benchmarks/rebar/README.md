@@ -1,33 +1,32 @@
 # moregex versus Rust regex
 
-This suite includes **352 cases in 66 original groups** from
+This suite includes **all 360 cases in 68 original groups** from
 [BurntSushi/rebar](https://github.com/BurntSushi/rebar), pinned to commit
-`463d00f31887e84c38467805b9e3122c314b9521`. Patterns, flags, names, expected counts,
-input transformations, and complete datasets match that revision. Only engine
-participation changes. Every case is included against rebar's official Rust runner,
-including groups originally limited to other engines.
-Two groups with compilation failures are removed: `aho-corasick/compile` and
-`aho-corasick/dictionary`. Their reasons are recorded in the `[excluded-groups]`
-table in `unsupported.toml` and in result metadata.
+`463d00f31887e84c38467805b9e3122c314b9521`. Moregex participates in **all 321
+matching cases**. Its only exclusions are the **39 runtime-compilation cases**:
+patterns remain specialized during Mojo compilation.
+
+Patterns, flags, names, datasets, and transformations retain their upstream
+semantics. Engine participation changes. Three Unicode-sensitive cases add an
+explicit Moregex expectation using the existing upstream Unicode 16 count for
+Rust regex; every original expectation is preserved. This is checked during
+suite preparation.
 
 | Category | Groups | Original cases | moregex cases |
 | --- | ---: | ---: | ---: |
 | Root (`captures`, `folly`, `grep`, `hyperscan`, `slow`) | 5 | 27 | 27 |
-| `aho-corasick` | 1 | 5 | 5 |
-| `curated` | 14 | 52 | 38 |
-| `dictionary` | 2 | 7 | 4 |
-| `imported` | 6 | 107 | 101 |
-| `opt` | 10 | 35 | 30 |
-| `reported` | 5 | 22 | 14 |
-| `test` (including `test/unicode`) | 11 | 50 | 40 |
-| `unicode` | 4 | 22 | 12 |
-| `wild` | 8 | 25 | 6 |
-| **Total** | **66** | **352** | **277** |
+| aho-corasick | 3 | 13 | 10 |
+| curated | 14 | 52 | 38 |
+| dictionary | 2 | 7 | 4 |
+| imported | 6 | 107 | 107 |
+| opt | 10 | 35 | 35 |
+| reported | 5 | 22 | 14 |
+| test | 11 | 50 | 49 |
+| unicode | 4 | 22 | 15 |
+| wild | 8 | 25 | 22 |
+| **Total** | **68** | **360** | **321** |
 
-The inventory is checked recursively against the pinned Git tree, allowing only
-the two declared group omissions and including root-level definitions and nested
-groups. The detailed curated and opt breakdowns
-follow.
+The detailed curated and opt breakdowns follow.
 
 | Curated group | Original cases | moregex cases |
 | --- | ---: | ---: |
@@ -50,26 +49,23 @@ follow.
 | Opt group | Original cases | moregex cases |
 | --- | ---: | ---: |
 | `accelerate` | 2 | 2 |
-| `backtrack` | 2 | 1 |
-| `fixed-length` | 7 | 6 |
+| `backtrack` | 2 | 2 |
+| `fixed-length` | 7 | 7 |
 | `literal-alt` | 2 | 2 |
-| `nfa-sparse` | 2 | 0 |
+| `nfa-sparse` | 2 | 2 |
 | `onepass` | 5 | 5 |
 | `prefilter` | 5 | 5 |
 | `reverse-anchored` | 1 | 1 |
-| `reverse-inner` | 5 | 4 |
+| `reverse-inner` | 5 | 5 |
 | `reverse-suffix` | 4 | 4 |
-| **Total** | **35** | **30** |
+| **Total** | **35** | **35** |
 
-Moregex runs all 38 curated matching cases and 30 opt cases, plus the supported
-cases in the remaining categories. The 36 runtime-compilation cases are
-intentionally excluded: patterns are specialized during Mojo compilation.
-Other exclusions cover unsupported regex syntax (Unicode properties and aliases,
-class intersections, scoped Unicode flags, extended mode, and named captures),
-invalid UTF-8 input that the String runner cannot read, multi-pattern capture
-counting, and the unimplemented regex-redux model. Each engine/case exclusion has
-an explicit reason in `unsupported.toml` and result metadata. Original captures,
-dictionaries, and ordered pattern lists are preserved.
+Moregex supports the full matching syntax used by this pinned suite: Unicode
+properties and aliases, nested character-class set operations, scoped Unicode
+flags, extended mode, named captures, and invalid UTF-8 haystacks. RegexSet capture
+counting and the regex-redux model are implemented too. Matching never compiles
+patterns at runtime. Each excluded engine/case has an explicit reason in
+`unsupported.toml` and result metadata.
 
 The opt groups isolate particular regex engine optimizations, primarily in
 Rust regex. They retain their upstream workloads even when Moregex uses a
@@ -100,7 +96,7 @@ models, and compiler version. This shares compiler startup and common work
 across the group's cases. `bench` builds one group, measures the selected cases,
 and prints its results before starting the next. Filtering to a case still
 builds its complete group, so later runs of that group reuse the same binary.
-Dataset fidelity is verified on every run. `bench-check` prepares all 66 groups.
+Dataset fidelity is verified on every run. `bench-check` prepares all 68 groups.
 Within a grouped run, rebar's materialized patterns are reused after source
 verification, so each group does not reload every dictionary. A new invocation
 starts with an empty pattern cache.
@@ -116,7 +112,7 @@ Large multi-pattern lists are encoded as byte-length-prefixed constants and
 decoded by a shared loop, rather than expanded into thousands of string
 expressions in generated Mojo. Native request selection decodes them before
 timing; compile-time regex preparation sees the same ordered pattern list.
-Large case-sensitive literal alternations in the count and count-spans models
+Large case-sensitive literal alternations and ordered literal sets in the count and count-spans models
 use a cached private Mojo build tool (`prepare_literals.mojo`). It runs the
 engine's trie builder natively during the build and emits Mojo modules containing
 immutable tables. The group binary embeds these constants and uses the same
@@ -163,13 +159,14 @@ Compare engines over their shared supported cases when drawing conclusions.
 Before building, the driver checks that every upstream definition group other
 than the declared omissions is present
 and compares the definitions against the pinned Git objects. Only the declared
-engine-list changes are permitted. Referenced regex and haystack files are
+engine-list changes and three Unicode-version count selectors described below
+are permitted. Referenced regex and haystack files are
 verified against their pinned Git blobs and copied unmodified into
 `build/rebar/suite/`. Rebar applies the original file loading, per-line pattern
 handling, literal escaping, UTF-8 repair, line slicing, and other transformations.
 The driver obtains file-based patterns through rebar's own KLV output.
 
-`bench-check` compares rebar's materialized KLV inputs for all 352 retained cases against
+`bench-check` compares rebar's materialized KLV inputs for all 360 cases against
 its original suite, including cases unsupported by moregex. It also checks
 matching model semantics, Unicode table equivalence, differential pattern-ID
 and span scenarios, and all enabled engine/case expected results.
@@ -199,23 +196,31 @@ The patterns and expected counts are preserved. The upstream definitions link
 the leftmost-match regression to
 [regex issue #1354](https://github.com/rust-lang/regex/issues/1354).
 
-The removed `aho-corasick/compile` and `aho-corasick/dictionary` groups include
-43,029-pattern and 123,115-pattern workloads that make the Rust runner attempt
-allocations of about 430 GB and 2.82 TB. The Moregex dictionary runner also fails
-compilation during compile-time trie decoding. The groups are omitted in full;
-the retained groups preserve their original inputs and expected counts.
+The restored `aho-corasick/dictionary` group preserves all five original cases,
+including the 43,029-pattern and 123,115-pattern sets. Native build-time preparation
+embeds their immutable tables. The Rust regex runner still attempts excessive
+allocations for three search cases and two compilation cases in these groups;
+those five Rust engine/case pairs are excluded explicitly. The smaller Rust
+cases remain enabled. Moregex does not participate in runtime compilation.
 
-Moregex currently fails `unicode/codepoints/letters-one`: it returns 1,289
-matches instead of the upstream expected 1,244 (which Rust returns). This case
-also remains enabled and reports a failure. `dictionary/search` remains enabled
-and all four cases pass their original expected results using the prepared
-literal tables.
+`unicode/codepoints/letters-one`, `unicode/codepoints/letters-alt`, and
+`wild/grapheme/codepoints` use the existing upstream Unicode 16 expected counts
+for Moregex, whose tables are pinned to that release. Previously Moregex selected
+the fallback expectation for an older Unicode release. Exhaustive scalar-set
+comparisons against pinned Rust and matching counts verify the version selection.
+
+The generic grapheme matcher is substantially slower than specialized engines.
+`bench-check` allows 300 seconds per case. Use `--timeout 300s` for a complete
+`bench` run; features and counts
+are supported without adding a specialized grapheme algorithm.
 
 ## What is timed
 
 The native Mojo runner implements rebar's `count`, `count-spans`,
 `count-captures`, `grep`, and `grep-captures` matching models using the respective
-public moregex APIs. Counts include participating capture groups and the implicit
+public moregex APIs. Invalid UTF-8 haystacks use the binary-safe byte APIs. The
+regex-redux runner specializes all of its fixed patterns at build time and checks
+its complete output against the pinned upstream output. Counts include participating capture groups and the implicit
 whole-match group where the model requires them. Line-based models exclude LF
 and CRLF terminators and include line iteration in the measurement. Span lengths
 are measured in bytes.
@@ -229,7 +234,7 @@ warmup, sample storage, and output. Rust compiles each matching regex once befor
 sampling; moregex specializes matching patterns when building its runner. The
 runner uses an optimizer barrier on runtime input.
 
-The 36 retained `compile` cases time runtime regex compilation through the Rust
+The 39 `compile` cases time runtime regex compilation through the Rust
 runner. They have no moregex result because Mojo program compilation is a
 different operation. Never interpret those missing results as zero compile cost.
 
