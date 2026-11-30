@@ -31,6 +31,10 @@ def unsupported():
     return tomllib.loads((SUITE / "unsupported.toml").read_text())["unsupported"]
 
 
+def excluded_groups():
+    return tomllib.loads((SUITE / "unsupported.toml").read_text()).get("excluded-groups", {})
+
+
 def call(args, **kwargs):
     kwargs.setdefault("check", True)
     return subprocess.run([str(arg) for arg in args], cwd=ROOT, **kwargs)
@@ -70,12 +74,19 @@ def prepare_suite():
     """Verify upstream fidelity, then stage definitions and exact input bytes."""
     require_upstream()
     expected_groups = {name for name in output([
-        "git", "-C", UPSTREAM, "ls-tree", "--name-only",
-        f"{REBAR_REV}:benchmarks/definitions/curated",
+        "git", "-C", UPSTREAM, "ls-tree", "-r", "--name-only",
+        f"{REBAR_REV}:benchmarks/definitions",
     ]).splitlines() if name.endswith(".toml")}
-    actual_groups = {path.name for path in (SUITE / "definitions/curated").glob("*.toml")}
+    omitted = {f"{name}.toml" for name in excluded_groups()}
+    if not omitted <= expected_groups:
+        raise ValueError("excluded groups reference a missing upstream group")
+    expected_groups -= omitted
+    actual_groups = {
+        path.relative_to(SUITE / "definitions").as_posix()
+        for path in (SUITE / "definitions").rglob("*.toml")
+    }
     if actual_groups != expected_groups:
-        raise ValueError("local curated groups differ from pinned upstream inventory")
+        raise ValueError("local groups differ from pinned upstream inventory")
     exclusions = {(item["name"], item["engine"]): item["reason"] for item in unsupported()}
     seen_exclusions = set()
     files = {}
@@ -193,9 +204,77 @@ def precompile_moregex(source_digest, mojo_version):
     return package
 
 
-def build_moregex(names=None):
+def prepare_literal_data(pattern, library_digest, mojo_version):
+    """Run the engine's literal builder at build time and embed its exact tables.
+
+    This is a private build tool, not a runtime regex API. The final runner
+    imports immutable constants and executes the usual Moregex trie kernel.
+    """
+    helper = SUITE / "prepare_literals.mojo"
+    identity = hashlib.sha256(library_digest.encode() + mojo_version.encode()
+                              + helper.read_bytes() + (SUITE / "runner.mojo").read_bytes()).hexdigest()[:20]
+    # Bump the format when changing the emitted module or metadata schema.
+    key = hashlib.sha256(b"literal-data-v1\0" + identity.encode() + pattern.encode()).hexdigest()[:20]
+    directory = BUILD / "literal-data"
+    directory.mkdir(exist_ok=True)
+    metadata = directory / f"{key}.json"
+    module = directory / f"literal_data_{key}.mojo"
+    if metadata.is_file():
+        cached = json.loads(metadata.read_text())
+        if not cached["literal"]:
+            return None
+        if module.is_file():
+            return {**cached, "cache_hit": True}
+    compiler = BUILD / "literal-tools" / identity
+    if not compiler.is_file():
+        package = precompile_moregex(library_digest, mojo_version)
+        compiler.parent.mkdir(exist_ok=True)
+        temporary = compiler.with_suffix(".tmp")
+        call(["pixi", "run", "-e", "dev", "mojo", "build", "-O3", "-Werror",
+              "-I", package.parent, "-I", SUITE, helper, "-o", temporary])
+        temporary.replace(compiler)
+    fields = {"model": "count", "pattern": pattern, "haystack": "",
+              "unicode": "false", "case-insensitive": "false"}
+    request = b"".join(name.encode() + b":" + str(len(value.encode())).encode() + b":"
+                       + value.encode() + b"\n" for name, value in fields.items())
+    started = time.perf_counter()
+    prepared = call([compiler], input=request, capture_output=True).stdout
+    if not prepared:
+        metadata.write_text(json.dumps({"literal": False}) + "\n")
+        return None
+    data = klv_fields(prepared)
+    info = [int(value) for value in data["info"]]
+    width = int(data["width"][0])
+    minimum = min(width // 2, info[2])
+    profile = [minimum, info[3], info[4]]
+    if minimum < 8 or width > 64 or info[4] - info[3] >= 128:
+        profile = [0, 0, 255]
+    # Mojo literal parsing handles these bytes directly; no large comptime
+    # allocation loops or AST values are needed to reconstruct the tables.
+    def literal(raw):
+        return '"' + ''.join(chr(value) if 32 <= value < 127 and value not in (34, 92)
+                             else f"\\x{value:02x}" for value in raw) + '"'
+    maximum = int(data["maximum"][0])
+    lines = ["from moregex._trie import _TrieProgram", "def program() -> _TrieProgram:",
+             "    return _TrieProgram("]
+    lines += [f"        StaticString({literal(data[name][0])})," for name in ("nodes", "edges", "dense")]
+    lines += ['        StaticString(""),', f"        {maximum},", "    )"]
+    temporary_module = module.with_suffix(".tmp")
+    temporary_module.write_text("\n".join(lines) + "\n")
+    temporary_module.replace(module)
+    record = {"literal": True, "module": module.stem, "profile": profile,
+              "choices": info[0], "seconds": time.perf_counter() - started,
+              "table_bytes": sum(len(data[name][0]) for name in ("nodes", "edges", "dense"))}
+    metadata.write_text(json.dumps(record, indent=2) + "\n")
+    print(f"Prepared literal tables: {info[0]} choices in {record['seconds']:.2f}s", file=sys.stderr)
+    return {**record, "cache_hit": False}
+
+
+def build_moregex(names=None, *, pattern_cache=None):
     prepare_suite()
     BUILD.mkdir(parents=True, exist_ok=True)
+    if pattern_cache is None:
+        pattern_cache = {}
     patterns = set()
     group_patterns = {}
     group_names = {}
@@ -206,8 +285,13 @@ def build_moregex(names=None):
             if bench["model"] not in MODELS:
                 raise ValueError(f"unsupported moregex benchmark: {path}:{bench['name']}")
             name = f"{path.relative_to(SUITE / 'definitions').with_suffix('').as_posix()}/{bench['name']}"
-            fields = klv_fields(tool("klv", "-d", PREPARED, name, capture_output=True).stdout)
-            pattern = tuple(value.decode() for value in fields.get("pattern", []))
+            # prepare_suite verifies the same pinned inputs before every group.
+            # Reuse rebar's materialization within this run, especially for the
+            # large dictionaries, without reconstructing its transformations.
+            if name not in pattern_cache:
+                fields = klv_fields(tool("klv", "-d", PREPARED, name, capture_output=True).stdout)
+                pattern_cache[name] = tuple(value.decode() for value in fields.get("pattern", []))
+            pattern = pattern_cache[name]
             if not pattern:
                 raise ValueError(f"benchmark has no patterns: {name}")
             insensitive = bench.get("case-insensitive", False)
@@ -241,23 +325,39 @@ def build_moregex(names=None):
     selected_names = None if names is None else set(names)
     native_dir = BUILD / "native"
     native_dir.mkdir(exist_ok=True)
+    (BUILD / "literal-data").mkdir(exist_ok=True)
     for group, variants in sorted(group_patterns.items()):
         variants = sorted(variants)
+        literal_preparations = []
         lines = [
             '"""Generated by benchmarks/rebar/manage.py."""',
             "from moregex import Regex, RegexSet",
-            "from runner import read_config, run",
+            "from runner import prepared_patterns, read_config, run, run_literal",
             "def main() raises:",
             "    var config = read_config()",
         ]
-        for pattern, insensitive, unicode_mode, model in variants:
+        for variant_index, (pattern, insensitive, unicode_mode, model) in enumerate(variants):
             literal = json.dumps(list(pattern), ensure_ascii=False)
+            if len(pattern) > 32:
+                packed = "".join(f"{len(value.encode())}:{value}" for value in pattern)
+                literal = f"prepared_patterns({json.dumps(packed, ensure_ascii=False)})"
             prepared = (f"Regex({json.dumps(pattern[0], ensure_ascii=False)}, case_insensitive={insensitive}, unicode={unicode_mode})"
                         if len(pattern) == 1 else
                         f"RegexSet({literal}, case_insensitive={insensitive}, unicode={unicode_mode})")
+            literal_data = None
+            if (len(pattern) == 1 and not insensitive and model in ("count", "count-spans")
+                    and len(pattern[0].encode()) > 65536):
+                literal_data = prepare_literal_data(pattern[0], library_digest, mojo_version)
+            invocation = f"run[{prepared}, {MODELS[model]}](config)"
+            if literal_data:
+                literal_preparations.append(literal_data)
+                alias = f"literal_program_{variant_index}"
+                lines.insert(3, f"from {literal_data['module']} import program as {alias}")
+                profile = ", ".join(str(value) for value in literal_data["profile"])
+                invocation = f"run_literal[{model == 'count-spans'}, {profile}]({alias}(), config)"
             lines.extend([
                 f"    if config.model == {json.dumps(model)} and config.patterns == {literal} and config.case_insensitive == {insensitive} and config.unicode_mode == {unicode_mode}:",
-                f"        run[{prepared}, {MODELS[model]}](config)",
+                f"        {invocation}",
                 "        return",
             ])
         lines.append('    raise Error("request does not match prepared group")')
@@ -277,7 +377,7 @@ def build_moregex(names=None):
             temporary = native.with_suffix(".tmp")
             profile = native.with_suffix(".profile.json")
             command = ["pixi", "run", "-e", "dev", "mojo", "build", "-O3", "-Werror",
-                       "-I", package.parent, "-I", SUITE]
+                       "-I", package.parent, "-I", SUITE, "-I", BUILD / "literal-data"]
             if os.environ.get("MOREGEX_BUILD_PROFILE") == "1":
                 command += ["--mlir-timing", "--elaboration-stats", "--timing-json",
                             "--timing-file", profile]
@@ -293,12 +393,14 @@ def build_moregex(names=None):
                 "binary_bytes": native.stat().st_size,
                 "package": str(package.relative_to(BUILD)),
                 "profile": str(profile.relative_to(BUILD)) if profile.is_file() else None,
+                "literal_preparations": literal_preparations,
             }, indent=2) + "\n")
         if selected:
             record = json.loads(build_record.read_text()) if build_record.is_file() else {
                 "group": group, "binary": str(native.relative_to(BUILD)), "seconds": None,
             }
-            builds.append({**record, "cache_hit": cache_hit})
+            builds.append({**record, "cache_hit": cache_hit,
+                           "literal_preparations": literal_preparations})
         for pattern, insensitive, unicode_mode, model in variants:
             key = (pattern, insensitive, unicode_mode, model)
             # A request shared by groups must route to an available binary,
@@ -383,6 +485,7 @@ def measure(args):
     results = BUILD / "results.csv"
     measurement_failed = False
     builds = []
+    pattern_cache = {}
     with results.open("w") as stream:
         writer = None
         for index, group in enumerate(groups, 1):
@@ -391,7 +494,7 @@ def measure(args):
                             *group_arguments(args, groups, group), "--list",
                             capture_output=True, text=True)
             selected_names = {row[0] for row in csv.reader(selected.stdout.splitlines()) if row[2] == "moregex"}
-            build_moregex(selected_names)
+            build_moregex(selected_names, pattern_cache=pattern_cache)
             builds.extend(json.loads((BUILD / "native-manifest.json").read_text())["builds"])
             group_results = BUILD / "groups" / f"{group}.csv"
             group_results.parent.mkdir(parents=True, exist_ok=True)
@@ -434,6 +537,7 @@ def measure(args):
         "rebar_revision": REBAR_REV,
         "upstream_files_sha256": prepare_suite(),
         "unsupported": unsupported(),
+        "excluded_groups": excluded_groups(),
         "failures": failures,
         "suite_files_sha256": {
             str(path.relative_to(SUITE)): hashlib.sha256(path.read_bytes()).hexdigest()

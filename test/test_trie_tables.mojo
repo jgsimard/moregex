@@ -2,6 +2,7 @@
 
 from std.testing import TestSuite, assert_equal, assert_false
 from moregex import RegexSet, count, count_spans
+from moregex._syntax import _plain_alternatives, _plain_alternation_info
 from moregex._trie import (
     _pack_trie_int,
     _packed_trie_char,
@@ -17,6 +18,7 @@ from moregex._trie import (
     _trie_prepared_count,
     _trie_key,
     _trie_key_values,
+    _build_trie,
 )
 from moregex._table import _freeze
 from moregex._simd import CLASS_SIMD_WIDTH
@@ -320,6 +322,50 @@ def test_wide_character_and_tag_serialization() raises:
     assert_equal(tags_equal, True)
     assert_equal(wide_character_words_match(), True)
     assert_equal(tag_words_match(), True)
+
+
+def test_compact_literal_source_validation() raises:
+    var patterns: List[String] = [
+        "",
+        "a",
+        "a|b",
+        "(?:a)|b",
+        "a|(?:b)",
+        "猫|(?:犬)",
+        "a\x00b|猫",
+        "a|",
+        "|a",
+        "a||b",
+        "(?:)|a",
+        "(?:a|b)",
+        "(a)|b",
+        "a.*|b",
+        "(?:a",
+        "a\\|b",
+        "a|[b]",
+        "a|(?:b)c",
+    ]
+    for pattern in patterns:
+        var info = _plain_alternation_info(pattern)
+        var values = _plain_alternatives(pattern)
+        assert_equal(Bool(info), Bool(values))
+        if values:
+            assert_equal(info.unsafe_value()[0], len(values.unsafe_value()))
+            var states = len(values.unsafe_value()) - 1
+            for value in values.unsafe_value():
+                states += value.byte_length()
+            assert_equal(info.unsafe_value()[1], states)
+
+
+def test_source_trie_matches_literal_list_builder() raises:
+    var patterns: List[String] = ["ab", "a", "猫犬", "猫", "ab", "a\x00b"]
+    var source = "(?:ab)|a|(?:猫犬)|猫|ab|(?:a\x00b)"
+    var expected = _build_trie(patterns)
+    var actual = _build_trie(List[String](), source)
+    assert_equal(actual.nodes, expected.nodes)
+    assert_equal(actual.edges, expected.edges)
+    assert_equal(actual.dense, expected.dense)
+    assert_equal(actual.maximum, expected.maximum)
 
 
 def run_tests[_discovery: Bool = True]() raises:

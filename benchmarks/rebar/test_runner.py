@@ -88,6 +88,47 @@ class RunnerTests(unittest.TestCase):
 
 
 class UpstreamSuiteTests(unittest.TestCase):
+    def test_excluded_groups_are_absent_from_measurements(self):
+        groups = manage.measurement_groups([])
+        self.assertEqual(len(groups), 66)
+        self.assertTrue(set(manage.excluded_groups()).isdisjoint(groups))
+        self.assertIn("dictionary/search", groups)
+
+    def test_root_and_nested_group_filters(self):
+        args = ["-f", "^(?:captures|test/unicode/letter)/",
+                "-F", "(?:pL-matches|casei|gc-)"]
+        groups = manage.measurement_groups(args)
+        self.assertEqual(groups, ["captures", "test/unicode/letter"])
+        selected = []
+        for group in groups:
+            listing = manage.tool("measure", "-d", manage.PREPARED,
+                                  *manage.group_arguments(args, groups, group), "--list",
+                                  capture_output=True, text=True)
+            rows = list(manage.csv.reader(listing.stdout.splitlines()))
+            self.assertTrue(all(row[0].rsplit("/", 1)[0] == group for row in rows))
+            selected.extend(rows)
+        self.assertEqual(len(selected), 8)
+        self.assertEqual(len({row[0] for row in selected}), 4)
+        self.assertEqual({row[2] for row in selected}, {"moregex", "rust/regex"})
+
+    def test_opt_filters_include_rust_only_group(self):
+        args = ["-f", "^opt/prefilter/", "-f", "^opt/nfa-sparse/", "-F", "casei"]
+        groups = manage.measurement_groups(args)
+        self.assertEqual(groups, ["opt/nfa-sparse", "opt/prefilter"])
+        selected = []
+        for group in groups:
+            listing = manage.tool("measure", "-d", manage.PREPARED,
+                                  *manage.group_arguments(args, groups, group), "--list",
+                                  capture_output=True, text=True)
+            rows = list(manage.csv.reader(listing.stdout.splitlines()))
+            self.assertTrue(all(row[0].startswith(group + "/") for row in rows))
+            selected.extend(rows)
+            if group == "opt/nfa-sparse":
+                self.assertEqual(len(rows), 2)
+                self.assertTrue(all(row[2] == "rust/regex" for row in rows))
+        self.assertEqual(len(selected), 8)
+        self.assertEqual(len({row[0] for row in selected}), 5)
+
     def test_group_filters_preserve_selected_names_models_and_engines(self):
         args = ["-f", "^curated/01-literal/", "-f", "^curated/02-literal-alternate/",
                 "-F", "casei", "-e", "^rust/regex$", "-m", "^count$"]
@@ -108,14 +149,15 @@ class UpstreamSuiteTests(unittest.TestCase):
             selected.update(names)
         self.assertEqual(selected, expected)
 
-    def test_exact_upstream_klv_inputs_for_all_curated_cases(self):
+    def test_exact_upstream_klv_inputs_for_all_cases(self):
         # Compare rebar's materialized execution inputs, including UTF-8 bytes
         # and flags, rather than reconstructing its TOML semantics.
-        paths = sorted((manage.SUITE / "definitions/curated").glob("*.toml"))
-        self.assertEqual(len(paths), 14)
-        names = [f"curated/{path.stem}/{bench['name']}" for path in paths
+        definitions = manage.SUITE / "definitions"
+        paths = sorted(definitions.rglob("*.toml"))
+        self.assertEqual(len(paths), 66)
+        names = [f"{path.relative_to(definitions).with_suffix('').as_posix()}/{bench['name']}" for path in paths
                  for bench in manage.tomllib.loads(path.read_text())["bench"]]
-        self.assertEqual(len(names), 52)
+        self.assertEqual(len(names), 352)
         for name in names:
             with self.subTest(name=name):
                 original = manage.tool("klv", "-d", manage.UPSTREAM / "benchmarks", name,

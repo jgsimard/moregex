@@ -24,6 +24,63 @@ comptime _LITERAL_META_LOW = _literal_syntax_mask(0)
 comptime _LITERAL_META_HIGH = _literal_syntax_mask(64)
 
 
+def _plain_alternation_info(pattern: String) -> Optional[Array[Int, 5]]:
+    """Return choice count, state budget, minimum width and byte range.
+
+    Recognize the same nonempty choices as _plain_alternatives without
+    allocating a String or AST node per choice.
+    """
+    var bytes = pattern.as_bytes()
+    var input = bytes.unsafe_ptr()
+    var size = len(bytes)
+    var position = 0
+    var count = 0
+    var states = -1
+    var minimum = size
+    var low = 255
+    var high = 0
+    while position < size:
+        var wrapped = (
+            position + 3 <= size
+            and input[unsafe_offset=position] == UInt8(ord("("))
+            and input[unsafe_offset=position + 1] == UInt8(ord("?"))
+            and input[unsafe_offset=position + 2] == UInt8(ord(":"))
+        )
+        if wrapped:
+            position += 3
+        var begin = position
+        while position < size:
+            var byte = Int(input[unsafe_offset=position])
+            if byte < 128:
+                var mask = (
+                    _LITERAL_META_LOW if byte < 64 else _LITERAL_META_HIGH
+                )
+                if mask & (UInt64(1) << UInt64(byte & 63)):
+                    break
+            low = min(low, byte)
+            high = max(high, byte)
+            position += 1
+        if begin == position:
+            return None
+        var length = position - begin
+        count += 1
+        states += length + 1
+        minimum = min(minimum, length)
+        if wrapped:
+            if position == size or input[unsafe_offset=position] != UInt8(
+                ord(")")
+            ):
+                return None
+            position += 1
+        if position == size:
+            var info: Array[Int, 5] = [count, states, minimum, low, high]
+            return info^
+        if input[unsafe_offset=position] != UInt8(ord("|")):
+            return None
+        position += 1
+    return None
+
+
 def _plain_literal(pattern: String) -> Bool:
     if pattern.byte_length() == 0:
         return False

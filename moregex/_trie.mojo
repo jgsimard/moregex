@@ -130,7 +130,78 @@ def _builder_transition(
     return -1
 
 
-def _build_trie(patterns: List[String]) -> _TrieBuild:
+@inline(.always)
+def _insert_trie_word(
+    mut states: List[_TrieBuilderState],
+    mut lookup_dense: List[Int],
+    mut links: List[UInt64],
+    bytes: Span[UInt8, _],
+    rank: Int,
+):
+    var input = bytes.unsafe_ptr()
+    var word_length = len(bytes)
+    var position = 0
+    var state = 0
+    # The prefix walk cannot resize these arrays, so borrow storage once.
+    var existing_states = states.unsafe_ptr().as_imm()
+    var existing_dense = lookup_dense.unsafe_ptr().as_imm()
+    var existing_links = links.unsafe_ptr().as_imm()
+    while position < word_length:
+        var target = _builder_transition(
+            existing_states,
+            existing_dense,
+            existing_links,
+            state,
+            Int(input[unsafe_offset=position]),
+        )
+        if target < 0:
+            break
+        state = target
+        position += 1
+    # After the first missing edge, every remaining byte creates a node.
+    if position < word_length:
+        var count = word_length - position
+        var first_state = len(states)
+        var first_edge = len(links)
+        if count > (1 << 28) - 1 - first_state:
+            abort("literal automaton table exceeds the packed integer budget")
+        var parent_row = states[state].row
+        var parent_head = states[state].head
+        if parent_row >= 0:
+            lookup_dense[
+                parent_row + Int(input[unsafe_offset=position])
+            ] = first_state
+        var first_row = -1
+        if state == 0:
+            first_row = len(lookup_dense)
+            lookup_dense.resize(first_row + 256, -1)
+            if count > 1:
+                lookup_dense[
+                    first_row + Int(input[unsafe_offset=position + 1])
+                ] = (first_state + 1)
+        states[state].head = first_edge
+        states.resize(unsafe_uninit_length=first_state + count)
+        links.resize(unsafe_uninit_length=first_edge + count)
+        var new_states = states.unsafe_ptr()
+        var new_links = links.unsafe_ptr()
+        # Initialize every new slot before linking failures or reading it.
+        for offset in range(count):
+            var head = first_edge + offset + 1 if offset + 1 < count else -1
+            new_states[unsafe_offset=first_state + offset] = _TrieBuilderState(
+                first_row if offset == 0 else -1, head, 0, -1, 0
+            )
+            var following = parent_head + 1 if offset == 0 else 0
+            new_links[unsafe_offset=first_edge + offset] = UInt64(
+                input[unsafe_offset=position + offset]
+            ) | (UInt64(following) << 8)
+        state = first_state + count - 1
+    ref terminal = states[state]
+    if terminal.rank < 0:
+        terminal.rank = rank
+        terminal.length = word_length
+
+
+def _build_trie(patterns: List[String], source: String = "") -> _TrieBuild:
     var states = List[_TrieBuilderState](
         length=1, fill=_TrieBuilderState(0, -1, 0, -1, 0)
     )
@@ -139,74 +210,35 @@ def _build_trie(patterns: List[String]) -> _TrieBuild:
     # The low byte holds the character; upper bits hold next-edge + 1.
     var links = List[UInt64]()
     var maximum = 0
-    for rank in range(len(patterns)):
-        ref pattern = patterns[rank]
-        maximum = max(maximum, pattern.byte_length())
-        var bytes = pattern.as_bytes()
-        var position = 0
-        var state = 0
-        var input = bytes.unsafe_ptr()
-        # The prefix walk cannot resize these arrays, so borrow storage once.
-        var existing_states = states.unsafe_ptr().as_imm()
-        var existing_dense = lookup_dense.unsafe_ptr().as_imm()
-        var existing_links = links.unsafe_ptr().as_imm()
-        while position < len(bytes):
-            var target = _builder_transition(
-                existing_states,
-                existing_dense,
-                existing_links,
-                state,
-                Int(input[unsafe_offset=position]),
+    var rank = 0
+    var source_position = 0
+    var source_bytes = source.unsafe_ptr()
+    while rank < len(patterns) or source_position < source.byte_length():
+        var word_length: Int
+        if source.byte_length() > 0:
+            # Source was validated as nonempty literal choices. Borrow each
+            # word directly; do not allocate a List[String] for a dictionary.
+            var end = source_position
+            while end < source.byte_length() and source_bytes[
+                unsafe_offset=end
+            ] != UInt8(ord("|")):
+                end += 1
+            var begin = source_position
+            source_position = end + 1
+            if source_bytes[unsafe_offset=begin] == UInt8(ord("(")):
+                begin += 3
+                end -= 1
+            word_length = end - begin
+            _insert_trie_word(
+                states, lookup_dense, links, source.as_bytes()[begin:end], rank
             )
-            if target < 0:
-                break
-            state = target
-            position += 1
-        # After the first missing edge, every remaining byte creates a node.
-        if position < len(bytes):
-            var count = len(bytes) - position
-            var first_state = len(states)
-            var first_edge = len(links)
-            if count > (1 << 28) - 1 - first_state:
-                abort(
-                    "literal automaton table exceeds the packed integer budget"
-                )
-            var parent_row = states[state].row
-            var parent_head = states[state].head
-            if parent_row >= 0:
-                lookup_dense[
-                    parent_row + Int(input[unsafe_offset=position])
-                ] = first_state
-            var first_row = -1
-            if state == 0:
-                first_row = len(lookup_dense)
-                lookup_dense.resize(first_row + 256, -1)
-                if count > 1:
-                    lookup_dense[
-                        first_row + Int(input[unsafe_offset=position + 1])
-                    ] = (first_state + 1)
-            states[state].head = first_edge
-            states.resize(unsafe_uninit_length=first_state + count)
-            links.resize(unsafe_uninit_length=first_edge + count)
-            var new_states = states.unsafe_ptr()
-            var new_links = links.unsafe_ptr()
-            # Initialize every new slot before linking failures or reading it.
-            for offset in range(count):
-                var head = first_edge + offset + 1 if offset + 1 < count else -1
-                new_states[
-                    unsafe_offset=first_state + offset
-                ] = _TrieBuilderState(
-                    first_row if offset == 0 else -1, head, 0, -1, 0
-                )
-                var following = parent_head + 1 if offset == 0 else 0
-                new_links[unsafe_offset=first_edge + offset] = UInt64(
-                    input[unsafe_offset=position + offset]
-                ) | (UInt64(following) << 8)
-            state = first_state + count - 1
-        ref terminal = states[state]
-        if terminal.rank < 0:
-            terminal.rank = rank
-            terminal.length = pattern.byte_length()
+        else:
+            word_length = patterns[rank].byte_length()
+            _insert_trie_word(
+                states, lookup_dense, links, patterns[rank].as_bytes(), rank
+            )
+        maximum = max(maximum, word_length)
+        rank += 1
     # State and edge counts are now fixed. All indices below come from this
     # trie, so reuse their storage for failure links and serialization.
     var state_count = len(states)
@@ -499,7 +531,10 @@ def _next_literal_run[
 
 @no_inline
 def _trie_find[
-    run_minimum: Int = 0, run_low: Int = 0, run_high: Int = 255
+    run_minimum: Int = 0,
+    run_low: Int = 0,
+    run_high: Int = 255,
+    single_pattern: Bool = False,
 ](program: _TrieProgram, text: StringSpan, start: Int) -> Optional[
     _TableResult
 ]:
@@ -532,7 +567,10 @@ def _trie_find[
                 best_start = match_start
                 best_end = position
                 best_rank = rank
-                best_tag = _trie_int(program.tags, rank * 4)
+                comptime if single_pattern:
+                    best_tag = 0
+                else:
+                    best_tag = _trie_int(program.tags, rank * 4)
         if best_start >= 0 and (
             position >= best_start + program.maximum
             or position == text.byte_length()
@@ -548,13 +586,17 @@ def _trie_find[
 
 
 def _trie_count[
-    spans: Bool, run_minimum: Int = 0, run_low: Int = 0, run_high: Int = 255
+    spans: Bool,
+    run_minimum: Int = 0,
+    run_low: Int = 0,
+    run_high: Int = 255,
+    single_pattern: Bool = False,
 ](program: _TrieProgram, text: StringSpan) -> Int:
     var total = 0
     var offset = 0
     var last_end = -1
     while offset <= text.byte_length():
-        var result = _trie_find[run_minimum, run_low, run_high](
+        var result = _trie_find[run_minimum, run_low, run_high, single_pattern](
             program, text, offset
         )
         if not result:

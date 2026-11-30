@@ -69,3 +69,312 @@ reason = "Intentionally excluded: moregex specializes patterns at Mojo compile t
 name = "curated/13-noseyparker/compile-multi"
 engine = "moregex"
 reason = "Intentionally excluded: moregex specializes patterns at Mojo compile time; runtime compilation is outside its scope."
+
+[[unsupported]]
+name = "opt/backtrack/words-russian"
+engine = "moregex"
+reason = "Requires character-class intersection and the Cyrillic Unicode property; moregex supports neither syntax yet."
+
+[[unsupported]]
+name = "opt/fixed-length/too-small-unicode"
+engine = "moregex"
+reason = "Requires character-class intersection, the Math Unicode property, and braced Unicode escapes; moregex does not support this syntax yet."
+
+[[unsupported]]
+name = "opt/nfa-sparse/small-repeated-class-bytes"
+engine = "moregex"
+reason = "Requires scoped Unicode disabling (?-u:...) and byte classes inside a Unicode pattern; moregex does not support scoped Unicode mode changes."
+
+[[unsupported]]
+name = "opt/nfa-sparse/small-repeated-class-unicode"
+engine = "moregex"
+reason = "Requires scoped Unicode disabling (?-u:...); moregex does not support scoped Unicode mode changes."
+
+[[unsupported]]
+name = "opt/reverse-inner/factored-prefix"
+engine = "moregex"
+reason = "Requires unbraced Unicode property shorthand \\pL; moregex currently requires \\p{L} or \\p{Letter}."
+
+[[unsupported]]
+name = "dictionary/compile/english"
+engine = "moregex"
+reason = "Intentionally excluded: moregex specializes patterns at Mojo compile time; runtime compilation is outside its scope."
+
+[[unsupported]]
+name = "dictionary/compile/english-10"
+engine = "moregex"
+reason = "Intentionally excluded: moregex specializes patterns at Mojo compile time; runtime compilation is outside its scope."
+
+[[unsupported]]
+name = "dictionary/compile/english-15"
+engine = "moregex"
+reason = "Intentionally excluded: moregex specializes patterns at Mojo compile time; runtime compilation is outside its scope."
+
+[[unsupported]]
+name = "imported/leipzig/math-symbols"
+engine = "moregex"
+reason = "Requires Unicode property names or aliases beyond the exact L and Letter names supported by moregex."
+
+[[unsupported]]
+name = "imported/regex-redux/regex-redux"
+engine = "moregex"
+reason = "The moregex benchmark runner does not implement the regex-redux model (multiple fixed patterns, replacements, and output validation)."
+
+[[unsupported]]
+name = "imported/rsc/match-class-unicode"
+engine = "moregex"
+reason = "Requires unbraced Unicode property shorthand \\pL; moregex currently requires \\p{L} or \\p{Letter}."
+
+[[unsupported]]
+name = "imported/sherlock/letters"
+engine = "moregex"
+reason = "Requires unbraced Unicode property shorthand \\pL; moregex currently requires \\p{L} or \\p{Letter}."
+
+[[unsupported]]
+name = "imported/sherlock/letters-upper"
+engine = "moregex"
+reason = "Requires Unicode property names or aliases beyond the exact L and Letter names supported by moregex."
+
+[[unsupported]]
+name = "imported/sherlock/letters-lower"
+engine = "moregex"
+reason = "Requires Unicode property names or aliases beyond the exact L and Letter names supported by moregex."
+
+[[unsupported]]
+name = "reported/i1095-word-repetition/unicode-compile"
+engine = "moregex"
+reason = "Intentionally excluded: moregex specializes patterns at Mojo compile time; runtime compilation is outside its scope."
+
+[[unsupported]]
+name = "reported/i1095-word-repetition/ascii-compile"
+engine = "moregex"
+reason = "Intentionally excluded: moregex specializes patterns at Mojo compile time; runtime compilation is outside its scope."
+
+[[unsupported]]
+name = "reported/i787-keywords/compile"
+engine = "moregex"
+reason = "Intentionally excluded: moregex specializes patterns at Mojo compile time; runtime compilation is outside its scope."
+
+[[unsupported]]
+name = "reported/i988-cloudflare-compile/javascript-obfuscation"
+engine = "moregex"
+reason = "Intentionally excluded: moregex specializes patterns at Mojo compile time; runtime compilation is outside its scope."
+
+[[unsupported]]
+name = "reported/i988-cloudflare-compile/sql-injection"
+engine = "moregex"
+reason = "Intentionally excluded: moregex specializes patterns at Mojo compile time; runtime compilation is outside its scope."
+
+[[unsupported]]
+name = "reported/p893-hir-case-folding/subtract-empty"
+engine = "moregex"
+reason = "Intentionally excluded: moregex specializes patterns at Mojo compile time; runtime compilation is outside its scope."
+
+[[unsupported]]
+name = "reported/p893-hir-case-folding/subtract-non-empty"
+engine = "moregex"
+reason = "Intentionally excluded: moregex specializes patterns at Mojo compile time; runtime compilation is outside its scope."
+
+[[unsupported]]
+name = "reported/p893-hir-case-folding/repeated"
+engine = "moregex"
+reason = "Intentionally excluded: moregex specializes patterns at Mojo compile time; runtime compilation is outside its scope."
+
+[[unsupported]]
+name = "test/model/compile"
+engine = "moregex"
+reason = "Intentionally excluded: moregex specializes patterns at Mojo compile time; runtime compilation is outside its scope."
+
+[[unsupported]]
+name = "test/unicode/invalid-utf8/dot-matches-xFF"
+engine = "moregex"
+reason = "The original haystack contains invalid UTF-8 bytes; the moregex benchmark runner reads String input and requires valid UTF-8."
+
+[[unsupported]]
+name = "test/unicode/invalid-utf8/dot-no-matches-xFF"
+engine = "moregex"
+reason = "The original haystack contains invalid UTF-8 bytes; the moregex benchmark runner reads String input and requires valid UTF-8."
+
+[[unsupported]]
+name = "test/unicode/invalid-utf8/dot-matches-codepoint-prefix"
+engine = "moregex"
+reason = "The original haystack contains invalid UTF-8 bytes; the moregex benchmark runner reads String input and requires valid UTF-8."
+
+[[unsupported]]
+name = "test/unicode/invalid-utf8/dot-no-matches-codepoint-prefix"
+engine = "moregex"
+reason = "The original haystack contains invalid UTF-8 bytes; the moregex benchmark runner reads String input and requires valid UTF-8."
+
+[[unsupported]]
+name = "test/unicode/invalid-utf8/xFF-matches-xFF"
+engine = "moregex"
+reason = "The original haystack contains invalid UTF-8 bytes; the moregex benchmark runner reads String input and requires valid UTF-8."
+
+[[unsupported]]
+name = "test/unicode/letter/pL-matches-bmp-delta"
+engine = "moregex"
+reason = "Requires unbraced Unicode property shorthand \\pL; moregex currently requires \\p{L} or \\p{Letter}."
+
+[[unsupported]]
+name = "test/unicode/letter/pLetter-casei-matches-bmp-delta"
+engine = "moregex"
+reason = "Requires Unicode property names or aliases beyond the exact L and Letter names supported by moregex."
+
+[[unsupported]]
+name = "test/unicode/letter/pLetter-gc-equals-matches-bmp-delta"
+engine = "moregex"
+reason = "Requires Unicode property names or aliases beyond the exact L and Letter names supported by moregex."
+
+[[unsupported]]
+name = "test/unicode/letter/pLetter-gc-colon-matches-bmp-delta"
+engine = "moregex"
+reason = "Requires Unicode property names or aliases beyond the exact L and Letter names supported by moregex."
+
+[[unsupported]]
+name = "unicode/codepoints/letters-alt"
+engine = "moregex"
+reason = "Requires extended mode (?x) and additional Unicode letter properties; moregex supports braced L and Letter properties only."
+
+[[unsupported]]
+name = "unicode/codepoints/letters-lower-or-upper"
+engine = "moregex"
+reason = "Requires Unicode property names or aliases beyond the exact L and Letter names supported by moregex."
+
+[[unsupported]]
+name = "unicode/codepoints/contiguous-greek"
+engine = "moregex"
+reason = "Requires Unicode property names or aliases beyond the exact L and Letter names supported by moregex."
+
+[[unsupported]]
+name = "unicode/compile/one-letter"
+engine = "moregex"
+reason = "Intentionally excluded: moregex specializes patterns at Mojo compile time; runtime compilation is outside its scope."
+
+[[unsupported]]
+name = "unicode/compile/fifty-letters"
+engine = "moregex"
+reason = "Intentionally excluded: moregex specializes patterns at Mojo compile time; runtime compilation is outside its scope."
+
+[[unsupported]]
+name = "unicode/compile/fifty-letters-ascii"
+engine = "moregex"
+reason = "Intentionally excluded: moregex specializes patterns at Mojo compile time; runtime compilation is outside its scope."
+
+[[unsupported]]
+name = "unicode/compile/match-every-line"
+engine = "moregex"
+reason = "Intentionally excluded: moregex specializes patterns at Mojo compile time; runtime compilation is outside its scope."
+
+[[unsupported]]
+name = "unicode/compile/match-every-line-ascii"
+engine = "moregex"
+reason = "Intentionally excluded: moregex specializes patterns at Mojo compile time; runtime compilation is outside its scope."
+
+[[unsupported]]
+name = "unicode/compile/negated-class-matches-codepoint"
+engine = "moregex"
+reason = "Intentionally excluded: moregex specializes patterns at Mojo compile time; runtime compilation is outside its scope."
+
+[[unsupported]]
+name = "unicode/compile/huge-character-class"
+engine = "moregex"
+reason = "Intentionally excluded: moregex specializes patterns at Mojo compile time; runtime compilation is outside its scope."
+
+[[unsupported]]
+name = "wild/bibleref/compile"
+engine = "moregex"
+reason = "Intentionally excluded: moregex specializes patterns at Mojo compile time; runtime compilation is outside its scope."
+
+[[unsupported]]
+name = "wild/bibleref/long"
+engine = "moregex"
+reason = "Requires named capture groups and unbraced Unicode properties (\\pL, \\pZ); moregex does not support this syntax."
+
+[[unsupported]]
+name = "wild/bibleref/short"
+engine = "moregex"
+reason = "Requires named capture groups and unbraced Unicode properties (\\pL, \\pZ); moregex does not support this syntax."
+
+[[unsupported]]
+name = "wild/bibleref/line"
+engine = "moregex"
+reason = "Requires named capture groups and unbraced Unicode properties (\\pL, \\pZ); moregex does not support this syntax."
+
+[[unsupported]]
+name = "wild/grapheme/compile"
+engine = "moregex"
+reason = "Intentionally excluded: moregex specializes patterns at Mojo compile time; runtime compilation is outside its scope."
+
+[[unsupported]]
+name = "wild/grapheme/source-code"
+engine = "moregex"
+reason = "Requires extended mode (?x) and grapheme-break Unicode properties; moregex does not support this syntax."
+
+[[unsupported]]
+name = "wild/grapheme/codepoints"
+engine = "moregex"
+reason = "Requires extended mode (?x) and grapheme-break Unicode properties; moregex does not support this syntax."
+
+[[unsupported]]
+name = "wild/parol-veryl/multi-captures-ascii"
+engine = "moregex"
+reason = "The moregex RegexSet API does not return captures; this original case counts captures across multiple patterns."
+
+[[unsupported]]
+name = "wild/ruff/whitespace-around-keywords"
+engine = "moregex"
+reason = "The original haystack contains invalid UTF-8 bytes; the moregex benchmark runner reads String input and requires valid UTF-8."
+
+[[unsupported]]
+name = "wild/ruff/noqa"
+engine = "moregex"
+reason = "The original haystack contains invalid UTF-8 bytes; the moregex benchmark runner reads String input and requires valid UTF-8. The pattern also requires named capture groups, which moregex does not support."
+
+[[unsupported]]
+name = "wild/ruff/unnecessary-coding-comment"
+engine = "moregex"
+reason = "The original haystack contains invalid UTF-8 bytes; the moregex benchmark runner reads String input and requires valid UTF-8."
+
+[[unsupported]]
+name = "wild/ruff/string-quote-prefix"
+engine = "moregex"
+reason = "The original haystack contains invalid UTF-8 bytes; the moregex benchmark runner reads String input and requires valid UTF-8. The pattern also requires named capture groups, which moregex does not support."
+
+[[unsupported]]
+name = "wild/ruff/space-around-operator"
+engine = "moregex"
+reason = "The original haystack contains invalid UTF-8 bytes; the moregex benchmark runner reads String input and requires valid UTF-8."
+
+[[unsupported]]
+name = "wild/ruff/shebang"
+engine = "moregex"
+reason = "The original haystack contains invalid UTF-8 bytes; the moregex benchmark runner reads String input and requires valid UTF-8. The pattern also requires named capture groups, which moregex does not support."
+
+[[unsupported]]
+name = "wild/rustsec-cargo-audit/original-unix"
+engine = "moregex"
+reason = "The original haystack contains invalid UTF-8 bytes; the moregex benchmark runner reads String input and requires valid UTF-8."
+
+[[unsupported]]
+name = "wild/rustsec-cargo-audit/original-windows"
+engine = "moregex"
+reason = "The original haystack contains invalid UTF-8 bytes; the moregex benchmark runner reads String input and requires valid UTF-8."
+
+[[unsupported]]
+name = "wild/rustsec-cargo-audit/both-slashes"
+engine = "moregex"
+reason = "The original haystack contains invalid UTF-8 bytes; the moregex benchmark runner reads String input and requires valid UTF-8."
+
+[[unsupported]]
+name = "wild/rustsec-cargo-audit/both-alternate"
+engine = "moregex"
+reason = "The original haystack contains invalid UTF-8 bytes; the moregex benchmark runner reads String input and requires valid UTF-8."
+
+[[unsupported]]
+name = "wild/url/compile"
+engine = "moregex"
+reason = "Intentionally excluded: moregex specializes patterns at Mojo compile time; runtime compilation is outside its scope."
+
+[excluded-groups]
+"aho-corasick/compile" = "Rust regex fails allocation while compiling the 43,029-pattern and 123,115-pattern dictionaries (about 430 GB and 2.82 TB)."
+"aho-corasick/dictionary" = "The Moregex runner fails compilation during compile-time trie decoding for the full dictionary; Rust regex also fails allocation on its largest pattern sets."

@@ -52,12 +52,14 @@ class GroupBuildTests(unittest.TestCase):
             with (
                 patch.multiple(manage, SUITE=suite, BUILD=build, NATIVE=build / "runner"),
                 patch.object(manage, "prepare_suite"),
-                patch.object(manage, "tool", return_value=SimpleNamespace(stdout=b"pattern:6:needle\n")),
+                patch.object(manage, "tool", return_value=SimpleNamespace(stdout=b"pattern:6:needle\n")) as materialize,
                 patch.object(manage, "output", return_value="Mojo fixture"),
                 patch.object(manage, "call", side_effect=compile_native) as compiler,
             ):
                 # Building only a later group must make its shared request usable.
-                manage.build_moregex({"curated/02-second/shared"})
+                pattern_cache = {}
+                manage.build_moregex({"curated/02-second/shared"}, pattern_cache=pattern_cache)
+                self.assertEqual(materialize.call_count, 3)
                 self.assertEqual(len(native_commands), 1)
                 self.assertEqual(len(package_commands), 1)
                 self.assertFalse(manifest()["builds"][0]["cache_hit"])
@@ -65,7 +67,8 @@ class GroupBuildTests(unittest.TestCase):
                 exact = next(entry for entry in manifest()["entries"] if entry["model"] == "count")
                 self.assertTrue((build / exact["binary"]).is_file())
 
-                manage.build_moregex({"curated/01-first/exact"})
+                manage.build_moregex({"curated/01-first/exact"}, pattern_cache=pattern_cache)
+                self.assertEqual(materialize.call_count, 3)
                 self.assertEqual(len(native_commands), 2)
                 self.assertEqual(len(package_commands), 1)
                 entries = manifest()["entries"]

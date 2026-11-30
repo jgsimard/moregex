@@ -1,11 +1,25 @@
 """Check rebar model semantics, including byte spans, captures, and CRLF."""
 
 from std.testing import assert_equal
-from moregex import Regex
-from runner import execute_once
+from moregex import Regex, RegexSet
+from runner import execute_once, prepared_patterns
 
 
 def main() raises:
+    comptime patterns = prepared_patterns("0:3:a:b5:猫\nx")
+    comptime assert len(patterns) == 3
+    comptime assert patterns[0] == ""
+    comptime assert patterns[1] == "a:b"
+    comptime assert patterns[2] == "猫\nx"
+    var runtime_patterns = prepared_patterns("0:3:a:b5:猫\nx")
+    assert_equal(len(runtime_patterns), 3)
+    assert_equal(runtime_patterns[0], "")
+    assert_equal(runtime_patterns[1], "a:b")
+    assert_equal(runtime_patterns[2], "猫\nx")
+    comptime packed_set = RegexSet(prepared_patterns("1:a1:b3:猫"), unicode=True)
+    assert_equal(execute_once[packed_set, 0]("ab猫"), 3)
+    assert_equal(execute_once[packed_set, 1]("ab猫"), 5)
+
     comptime branches = Regex("([a-z]+)|([0-9]+)")
     var text = String("ab12\nx\r\n34")
     assert_equal(execute_once[branches, 0](text), 4)
