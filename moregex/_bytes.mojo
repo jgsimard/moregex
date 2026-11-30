@@ -23,6 +23,19 @@ from ._table import (
 from ._find import RegexMatch
 from ._capture_names import _encode_capture_names
 from std.utils import StaticTuple
+from ._capture_analysis import _constant_capture_count
+from ._execute import _count_impl
+from ._ascii_dfa import _ascii_dfa, _ascii_dfa_count
+from ._ast import CharClassNode
+from ._analysis import _is_anchored_prefix_delimited_line
+from ._line_kernels import _count_anchored_prefix_delimited_lines
+from ._width import _semantic_minimum_width
+from ._required import (
+    _required_literals,
+    _short_literal_set,
+    _candidate_line_start,
+    _capture_candidate,
+)
 
 
 def _bytes_text(data: Span[UInt8, _]) -> String:
@@ -31,8 +44,27 @@ def _bytes_text(data: Span[UInt8, _]) -> String:
     return result
 
 
+def _byte_count_plan_safe(regex: Regex) -> Bool:
+    # The Unicode-dot aggregation kernels assume valid input. Retain bytecode
+    # validation for these shapes when consuming arbitrary bytes.
+    if _semantic_minimum_width(regex.nodes, regex.root) == 0:
+        return False
+    for node in regex.nodes:
+        if node.isa[CharClassNode]():
+            var kind = node[CharClassNode].kind
+            if kind == 5 or kind == 6:
+                return False
+    return True
+
+
 def _count_bytes[regex: Regex, mode: Int](data: Span[UInt8, _]) -> Int:
     var text = _bytes_text(data)
+    comptime if mode == 2 and regex.capture_count > 0 and _byte_count_plan_safe(
+        regex
+    ):
+        comptime fixed = _constant_capture_count[regex]()
+        comptime if fixed >= 0:
+            return _count_impl[regex, False](text) * fixed
     return _table_count[mode](
         _table_program[regex, mode == 2](), text, regex.capture_count
     )
@@ -154,13 +186,65 @@ def _grep_program_bytes[
 
 
 def grep_bytes[regex: Regex](data: Span[UInt8, _]) -> Int:
-    return _grep_program_bytes[False](_table_program[regex](), data, 0)
+    return _grep_regex_bytes[regex, False](data)
 
 
 def grep_captures_bytes[regex: Regex](data: Span[UInt8, _]) -> Int:
-    return _grep_program_bytes[True](
-        _table_program[regex, True](), data, regex.capture_count
-    )
+    return _grep_regex_bytes[regex, True](data)
+
+
+def _grep_regex_bytes[
+    regex: Regex, captures: Bool
+](data: Span[UInt8, _]) -> Int:
+    var text = _bytes_text(data)
+    comptime needles = _required_literals(regex.nodes, regex.root)
+    comptime filtered = _short_literal_set(needles, 1)
+    comptime fixed = _constant_capture_count[regex]()
+    comptime if captures and fixed >= 0 and _is_anchored_prefix_delimited_line[
+        regex.nodes, regex.root
+    ]():
+        return (
+            _count_anchored_prefix_delimited_lines[
+                regex, not _byte_count_plan_safe(regex)
+            ](text)
+            * fixed
+        )
+    comptime fast = _ascii_dfa(
+        regex
+    ) if captures and fixed >= 0 and not filtered and regex.uses_table else None
+    var program = _table_program[regex, captures and fixed < 0]()
+    var work = _TableWorkspace(program.state_count, 0)
+    var start = 0
+    var total = 0
+    while start < text.byte_length():
+        comptime if filtered:
+            start = _candidate_line_start[needles](text, start)
+            if start < 0:
+                break
+        var newline = text.find("\n", start).or_else(text.byte_length())
+        var end = newline
+        if end > start and text.as_bytes()[end - 1] == UInt8(13):
+            end -= 1
+        var line = text[byte=start:end]
+        comptime if captures:
+            comptime if fixed >= 0:
+                comptime if fast:
+                    var result = _ascii_dfa_count[fast.unsafe_value()](line)
+                    if result:
+                        total += result.unsafe_value() * fixed
+                        start = newline + 1
+                        continue
+                comptime if _byte_count_plan_safe(regex):
+                    total += _count_impl[regex, False](line) * fixed
+                else:
+                    total += _table_count[0](program, line) * fixed
+            else:
+                if _capture_candidate[regex](line):
+                    total += _table_count[2](program, line, regex.capture_count)
+        else:
+            total += Int(Bool(_table_find[0](program, line, 0, work)))
+        start = newline + 1
+    return total
 
 
 def grep_bytes[patterns: RegexSet](data: Span[UInt8, _]) -> Int:

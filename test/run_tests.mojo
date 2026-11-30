@@ -24,6 +24,7 @@ import test.test_dfa as test_dfa
 import test.test_literal_filter as test_literal_filter
 import test.test_finite_prefix as test_finite_prefix
 import test.test_features as test_features
+import test.test_ascii_dfa as test_ascii_dfa
 
 
 def main() raises:
@@ -95,4 +96,6 @@ def main() raises:
 
     comptime if module_selected["test_features"]():
         tests.run("test/test_features.mojo", test_features.run_tests[True])
+    comptime if module_selected["test_ascii_dfa"]():
+        tests.run("test/test_ascii_dfa.mojo", test_ascii_dfa.run_tests[True])
     tests^.finish()

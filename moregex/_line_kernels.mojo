@@ -6,6 +6,7 @@ from ._ast import (
     SequenceNode,
 )
 from ._syntax import Regex
+from ._unicode_predicates import _scalar_at
 
 from ._common import (
     _match_literal,
@@ -27,7 +28,7 @@ from ._ast_matcher import (
 
 @inline(.always)
 def _count_anchored_prefix_delimited_lines[
-    regex: Regex
+    regex: Regex, validate_utf8: Bool = False
 ](text: StringSpan) -> Int:
     """Count grep lines matching an AST-normalized prefix/delimiter shape."""
     comptime sequence = regex.nodes[regex.root][SequenceNode]
@@ -56,6 +57,20 @@ def _count_anchored_prefix_delimited_lines[
             if position < line_end and _node_start_accepts[
                 regex.nodes, sequence.items[4 + item_offset]
             ](Int(bytes[line_end - 1])):
+                comptime if validate_utf8:
+                    var valid = True
+                    while position < line_end - 1:
+                        var scalar = _scalar_at(text, position)
+                        if scalar < 0:
+                            valid = False
+                            break
+                        position += 1 if scalar < 128 else (
+                            2 if scalar
+                            < 0x800 else (3 if scalar < 0x10000 else 4)
+                        )
+                    if not valid or position != line_end - 1:
+                        line_start = newline + 1 if newline >= 0 else length
+                        continue
                 total += 1
         if newline < 0:
             break

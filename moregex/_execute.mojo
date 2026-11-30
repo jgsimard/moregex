@@ -319,6 +319,19 @@ def _count_nfa[regex: Regex, sum_spans: Bool](text: StringSpan) -> Int:
     var total = 0
     var search_start = 0
     while search_start <= text.byte_length():
+        comptime if _has_leading_literal_prefilter[regex]():
+            var candidate = _prefilter_start[regex](text, search_start)
+            if candidate < 0:
+                break
+            var anchored = _nfa_match_at[regex](text, candidate)
+            if anchored:
+                var length = anchored.unsafe_value().consumed()
+                total += _match_checksum[sum_spans](length)
+                search_start = candidate + max(1, length)
+                continue
+            # Resume the linear executor after one failed candidate so dense
+            # prefixes cannot turn an unsuccessful search quadratic.
+            search_start = candidate + 1
         var result = _nfa_find_from[regex](text, search_start)
         if not result:
             break
