@@ -1,6 +1,6 @@
 """Bounded, ordered count DFA for ASCII lines, with exact caller fallback.
 
-Preparation occurs at compile time. Ordered subsets preserve branch priority;
+Shared native code prepares the DFA once per operation. Ordered subsets preserve branch priority;
 the pending match end preserves greedy/lazy behavior without capture registers.
 Non-ASCII bytes and nullable patterns stay with the general executor.
 """
@@ -10,6 +10,7 @@ from ._program_size import _program_states
 from ._nfa_program import (
     _NFAInstruction,
     _compile_program,
+    _materialize_program,
     _NFA_MATCH,
     _NFA_SPLIT,
     _NFA_ASSERT,
@@ -20,9 +21,21 @@ from ._nfa_program import (
 )
 from ._unicode_predicates import _unicode_accepts
 from ._table import _freeze
+from std.builtin.globals import global_constant
+from std.memory import Pointer
 from std.bit import byte_swap
 from std.sys import Endian
-from std.builtin.globals import global_constant
+
+
+@fieldwise_init
+struct _AsciiProgramView(TrivialRegisterPassable):
+    var data: ImmPointer[_NFAInstruction, ImmStaticOrigin]
+    var size: Int
+    var start: Int
+
+    @inline(.always)
+    def __getitem__(self, index: Int) -> _NFAInstruction:
+        return self.data[unsafe_offset=index]
 
 
 def _ascii_word(value: Int) -> Bool:
@@ -55,7 +68,7 @@ def _ascii_assert(kind: Int, previous: Int, value: Int) -> Bool:
 
 
 def _ascii_closure(
-    program: List[_NFAInstruction],
+    program: _AsciiProgramView,
     pc: Int,
     previous: Int,
     value: Int,
@@ -90,39 +103,55 @@ struct _AsciiDfa(Copyable):
     var width: Int
 
 
-def _ascii_dfa(regex: Regex) -> Optional[_AsciiDfa]:
-    if (
+def _ascii_dfa[regex: Regex]() -> Optional[_AsciiDfa]:
+    comptime if (
         _semantic_minimum_width(regex.nodes, regex.root) == 0
         or _program_states(regex.nodes, regex.root) > 512
     ):
         return None
-    var compiled = _compile_program(regex.nodes, regex.root)
-    ref program = compiled[0]
-    if len(program) > 512:
+    comptime compiled = _compile_program(regex.nodes, regex.root)
+    comptime size = len(compiled[0])
+    comptime start_pc = compiled[1]
+    comptime if size > 512:
         return None
+    comptime instructions = _materialize_program[size](compiled[0])
+    ref data = global_constant[instructions]()
+    return _build_ascii_dfa(
+        _AsciiProgramView(
+            Pointer(to=data).unsafe_bitcast[_NFAInstruction](), size, start_pc
+        )
+    )
+
+
+@inline(.never)
+def _build_ascii_dfa(program: _AsciiProgramView) -> Optional[_AsciiDfa]:
     # Equivalent input symbols share a column, including assertion context.
     var representatives = List[Int]()
+    var signatures = List[String]()
     var classes = String()
     for value in range(129):
+        # Compute each instruction's acceptance once per symbol, rather than
+        # recomputing both sides for every possible representative.
+        var signature = String(unsafe_uninit_length=program.size)
+        var bits = signature.unsafe_ptr_mut()
+        for pc in range(program.size):
+            var instruction = program[pc]
+            var consuming = not (
+                instruction.kind == _NFA_MATCH
+                or instruction.kind == _NFA_SPLIT
+                or instruction.kind == _NFA_ASSERT
+            )
+            bits[unsafe_offset=pc] = UInt8(
+                consuming and _ascii_accepts(instruction, value)
+            )
         var found = -1
         for column in range(len(representatives)):
             var other = representatives[column]
-            var equal = (value == 128) == (other == 128) and _ascii_word(
-                value
-            ) == _ascii_word(other)
-            for instruction in program:
-                if (
-                    instruction.kind == _NFA_MATCH
-                    or instruction.kind == _NFA_SPLIT
-                    or instruction.kind == _NFA_ASSERT
-                ):
-                    continue
-                if _ascii_accepts(instruction, value) != _ascii_accepts(
-                    instruction, other
-                ):
-                    equal = False
-                    break
-            if equal:
+            if (
+                (value == 128) == (other == 128)
+                and _ascii_word(value) == _ascii_word(other)
+                and signatures[column] == signature
+            ):
                 found = column
                 break
         if found < 0:
@@ -130,6 +159,7 @@ def _ascii_dfa(regex: Regex) -> Optional[_AsciiDfa]:
                 return None
             found = len(representatives)
             representatives.append(value)
+            signatures.append(signature^)
         classes += chr(found)
     var states = List[List[Int]]()
     var previous = List[Int]()
@@ -142,7 +172,7 @@ def _ascii_dfa(regex: Regex) -> Optional[_AsciiDfa]:
     while cursor < len(states):
         for seed in range(2):
             for value in representatives:
-                var seen = List[Bool](length=len(program), fill=False)
+                var seen = List[Bool](length=program.size, fill=False)
                 var closure = List[Int]()
                 for pc in states[cursor]:
                     _ascii_closure(
@@ -151,7 +181,7 @@ def _ascii_dfa(regex: Regex) -> Optional[_AsciiDfa]:
                 if seed:
                     _ascii_closure(
                         program,
-                        compiled[1],
+                        program.start,
                         previous[cursor],
                         value,
                         seen,
@@ -192,23 +222,43 @@ def _ascii_dfa(regex: Regex) -> Optional[_AsciiDfa]:
         cursor += 1
     # Direct byte columns avoid a dependent character-class lookup in the hot
     # loop. Power-of-two rows turn state addressing into shifts.
-    var expanded = String()
+    var expanded = "\x00" * (len(states) * 1024)
+    var output = expanded.unsafe_ptr_mut()
+    var source = table.unsafe_ptr()
     for row in range(len(states) * 2):
-        for value in range(256):
-            if value <= 128:
-                var column = Int(classes.as_bytes()[value])
-                var offset = (row * len(representatives) + column) * 2
-                expanded += String(table[byte = offset : offset + 2])
-            else:
-                expanded += "\x00\x00"
+        for value in range(129):
+            var column = Int(classes.as_bytes()[value])
+            var offset = (row * len(representatives) + column) * 2
+            var packed = (
+                source.unsafe_offset(offset)
+                .unsafe_bitcast[UInt16]()
+                .unsafe_load[alignment=1]()
+            )
+            output.unsafe_offset((row * 256 + value) * 2).unsafe_bitcast[
+                UInt16
+            ]().unsafe_store[alignment=1](packed)
     return _AsciiDfa(classes, expanded, 256)
 
 
 @inline(.always)
-def _ascii_dfa_count[plan: _AsciiDfa](text: StringSpan) -> Optional[Int]:
-    comptime values = _ascii_dfa_values[plan]()
-    ref table = global_constant[values]()
-    var transitions = ImmPointer(to=table).unsafe_bitcast[UInt16]()
+def _ascii_dfa_transition(table: StringSpan, offset: Int) -> Int:
+    # Keep the seven-bit packed table in static byte storage. Materializing a
+    # large Array[UInt16, ...] constant makes the compiler retain an enormous
+    # aggregate for each pattern. Decode one unaligned word at the point of use.
+    var packed = (
+        table.unsafe_ptr()
+        .unsafe_offset(offset * 2)
+        .unsafe_bitcast[UInt16]()
+        .unsafe_load[alignment=1]()
+    )
+    comptime if Endian.native() == .big:
+        packed = byte_swap(packed)
+    return Int((packed & 0x7F) | ((packed >> 1) & 0x3F80))
+
+
+@inline(.never)
+def _ascii_dfa_count(plan: _AsciiDfa, text: StringSpan) -> Optional[Int]:
+    var table = plan.table[byte = 0 : plan.table.byte_length()]
     var position = 0
     var state = 0
     var pending = -1
@@ -218,8 +268,8 @@ def _ascii_dfa_count[plan: _AsciiDfa](text: StringSpan) -> Optional[Int]:
             var value = Int(text.unsafe_ptr()[unsafe_offset=position])
             if value >= 128 or value == 10:
                 return None
-            var offset = (state + Int(pending < 0)) * plan.width + value
-            var code = Int(transitions[unsafe_offset=offset])
+            var offset = (state + Int(pending < 0)) * 256 + value
+            var code = _ascii_dfa_transition(table, offset)
             if code & 1:
                 pending = position
             state = code & -2
@@ -234,10 +284,8 @@ def _ascii_dfa_count[plan: _AsciiDfa](text: StringSpan) -> Optional[Int]:
             position += 1
         # Keep EOF handling out of the byte loop. Nullable patterns are excluded
         # by preparation, so every committed match advances the input.
-        var code = Int(
-            transitions[
-                unsafe_offset=(state + Int(pending < 0)) * plan.width + 128
-            ]
+        var code = _ascii_dfa_transition(
+            table, (state + Int(pending < 0)) * 256 + 128
         )
         if code & 1:
             pending = position
@@ -252,15 +300,3 @@ def _ascii_dfa_count[plan: _AsciiDfa](text: StringSpan) -> Optional[Int]:
             Int(text.unsafe_ptr()[unsafe_offset=position - 1])
         ) else 2
     return total
-
-
-def _ascii_dfa_values[
-    plan: _AsciiDfa
-]() -> Array[UInt16, plan.table.byte_length() // 2]:
-    var result = Array[UInt16, plan.table.byte_length() // 2](fill=0)
-    for i in range(len(result)):
-        result[i] = UInt16(
-            Int(plan.table.as_bytes()[i * 2])
-            | (Int(plan.table.as_bytes()[i * 2 + 1]) << 7)
-        )
-    return result^

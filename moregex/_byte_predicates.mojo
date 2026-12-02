@@ -16,7 +16,7 @@ def _runtime_bracket_accepts(node: BracketClassNode, value: Int) -> Bool:
 @inline(.always)
 def _build_bracket_masks(node: BracketClassNode) -> StaticTuple[UInt64, 4]:
     """Compile a bracket class into a 256-bit byte lookup table."""
-    var masks = StaticTuple[UInt64, 4](0)
+    var masks = StaticTuple[UInt64, 4](fill=0)
     for item in range(node.count):
         var low = max(0, node.lows[item])
         var high = min(255, node.highs[item])

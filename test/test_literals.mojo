@@ -1,4 +1,6 @@
-from std.testing import TestSuite, assert_false, assert_true
+comptime TEST_FUNCTIONS = __functions_in_module()
+
+from std.testing import assert_false, assert_true
 from moregex._runtime import matches_runtime
 
 from moregex import Regex, matches
@@ -37,7 +39,3 @@ def test_runtime_literals() raises:
     var bounded = Regex("\\baz\\b")
     assert_true(matches_runtime(bounded, "az"))
     assert_false(matches_runtime(bounded, "_az"))
-
-
-def run_tests[_discovery: Bool = True]() raises:
-    TestSuite.discover_tests[__functions_in_module()]().run()

@@ -239,7 +239,7 @@ def _count_simple_infix[
     return total
 
 
-@no_inline
+@inline(.never)
 def _count_greedy_run_literal_suffix[
     regex: Regex, sum_spans: Bool
 ](text: StringSpan) -> Int:

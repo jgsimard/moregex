@@ -1,6 +1,8 @@
 """Cached ordered transitions agree with the original Pike interpreter."""
 
-from std.testing import TestSuite, assert_equal, assert_true, assert_false
+comptime TEST_FUNCTIONS = __functions_in_module()
+
+from std.testing import assert_equal, assert_true, assert_false
 from moregex import Regex, RegexSet, count, count_spans
 from moregex._table import (
     _table_program,
@@ -12,6 +14,7 @@ from moregex._dfa import _dfa_count, _count_cached, _DfaCache, _dfa_anchored_end
 from moregex._set import _analyze_set, _set_build, _set_table
 
 
+@inline(.never)
 def check_dfa[pattern: String, unicode: Bool = False](text: String) raises:
     var program = _table_program[Regex(pattern, unicode=unicode)]()
     var count_result = _dfa_count[False](program, text)
@@ -122,6 +125,7 @@ def test_bounded_cache_falls_back_after_partial_results() raises:
     assert_equal(count_spans[regex](text), 4165)
 
 
+@inline(.never)
 def check_anchored_cache[pattern: String, unicode: Bool = False]() raises:
     var program = _table_program[Regex(pattern, unicode=unicode)]()
     var cache = _DfaCache(program.state_count, 2048, 16384, 524288)
@@ -181,7 +185,3 @@ def test_anchored_cache_exhaustion_returns_no_partial_match() raises:
     assert_false(Bool(_dfa_anchored_end(program, text, 0, states)))
     assert_false(Bool(_dfa_anchored_end(program, text, 0, transitions)))
     assert_false(Bool(_dfa_anchored_end(program, text, 0, data)))
-
-
-def run_tests[_discovery: Bool = True]() raises:
-    TestSuite.discover_tests[__functions_in_module()]().run()

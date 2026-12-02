@@ -800,15 +800,23 @@ struct _Parser(Movable):
         return result^
 
     def parse_bracket_class(mut self) raises -> Int:
-        # Preserve the existing compact form for standalone shorthand classes.
+        # Keep a standalone shorthand compact, including its complement.
+        # For example [^\W] is exactly \w; expanding its Unicode intervals
+        # builds thousands of byte-AST nodes for the same scalar predicate.
+        var negated_shorthand = self.peek_byte() == ord("^")
+        var shorthand_offset = Int(negated_shorthand)
         if (
             self.unicode
-            and self.peek_byte() == ord("\\")
-            and self.peek_byte_offset(2) == ord("]")
+            and self.peek_byte_offset(shorthand_offset) == ord("\\")
+            and self.peek_byte_offset(shorthand_offset + 2) == ord("]")
         ):
-            var shorthand = _escaped_class_kind(self.peek_byte_offset(1))
+            var shorthand = _escaped_class_kind(
+                self.peek_byte_offset(shorthand_offset + 1)
+            )
             if shorthand >= 0:
-                for _ in range(3):
+                if negated_shorthand:
+                    shorthand += 6 if shorthand <= 3 else -6
+                for _ in range(shorthand_offset + 3):
                     _ = self.advance_byte()
                 return self.add(
                     RegexNode.CharClass(

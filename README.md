@@ -139,11 +139,25 @@ the development environment. Run Python commands through Pixi so scripts,
 tests, and benchmark runners use the same interpreter.
 
 ```bash
-pixi run -e dev test                      # runtime suite and expected compile failures
-pixi run -e dev test test/test_find.mojo   # select a module or directory
+pixi run test                            # runtime suite and expected compile failures
+pixi run test test/test_find.mojo         # select a module or directory
 pixi run -e dev fmt                       # format source and tests
 pixi run -e dev mojo run -I . benchmarks/bench_fallback.mojo
 ```
+
+The test task shares one runtime build across the selected modules and uses up to
+four compiler threads by default. Successful executables are cached in `build/tests`;
+unchanged reruns execute the tests without rebuilding. Changes to source contents,
+the compiler, the lockfile or compiler flags invalidate the cache. Expected compile
+failures are checked on every run. Remove `build/tests` to force a clean rebuild.
+Set `MOREGEX_TEST_THREADS=2` (or another positive integer) to allow more compiler
+threads. Only one test task can use the cache at a time.
+
+A watchdog stops the compiler or tests if their combined process-tree resident
+memory exceeds 4 GiB; set `MOREGEX_TEST_RSS_MB` to change this budget in MiB.
+Memory is sampled every 50 ms, so this is a watchdog rather than an exact OS cap.
+Each process also has an 8 GiB virtual address-space limit, configurable through
+`MOREGEX_TEST_MEMORY_MB`. An existing lower shell limit is preserved.
 
 Compare moregex with Rust regex using the [rebar benchmark suite](benchmarks/rebar/README.md):
 

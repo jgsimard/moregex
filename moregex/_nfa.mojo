@@ -2,6 +2,8 @@
 
 from std.bit import count_trailing_zeros
 from std.utils import StaticTuple
+from std.builtin.globals import global_constant
+from std.memory import Pointer
 
 from ._result import (
     _CaptureOffsets,
@@ -87,8 +89,8 @@ def _program_has_assertions[
     state_count: Int,
     program: StaticTuple[_NFAInstruction, state_count],
 ]() -> Bool:
-    comptime for pc in range(state_count):
-        comptime if program[pc].kind == _NFA_ASSERT:
+    for pc in range(state_count):
+        if program[pc].kind == _NFA_ASSERT:
             return True
     return False
 
@@ -125,7 +127,11 @@ def _static_accept_masks[
     program: StaticTuple[_NFAInstruction, state_count],
 ]() -> StaticTuple[UInt64, 256]:
     """Map each possible byte to the consuming states that accept it."""
-    var result = StaticTuple[UInt64, 256](0)
+    # An explicit fill avoids the variadic constructor's unrolled fallback and
+    # preserves native writes on toolchains that misoptimize array.repeat.
+    var result = StaticTuple[UInt64, 256]()
+    for value in range(256):
+        result[value] = 0
     for pc in range(state_count):
         var instruction = program[pc]
         var state = UInt64(1) << UInt64(pc)
@@ -159,21 +165,75 @@ def _static_transitions[
     """Build consuming closures and match-reachable state bits together."""
     var closures = StaticTuple[UInt64, state_count]()
     var matches = UInt64(0)
-    comptime for pc in range(state_count):
-        comptime instruction = program[pc]
-        comptime guard (
+    for pc in range(state_count):
+        var instruction = program[pc]
+        if not (
             instruction.kind == _NFA_BYTE
             or instruction.kind == _NFA_CLASS
             or instruction.kind == _NFA_BRACKET
-        ) else:
+        ):
             continue
-        comptime closure = _static_epsilon_closure[state_count, program](
+        var closure = _static_epsilon_closure[state_count, program](
             instruction.out1
         )
         closures[pc] = closure.consuming
-        comptime if closure.matched:
+        if closure.matched:
             matches |= UInt64(1) << UInt64(pc)
     return (closures, matches)
+
+
+@fieldwise_init
+struct _StaticBitProgram(TrivialRegisterPassable):
+    var masks: ImmPointer[UInt64, ImmStaticOrigin]
+    var transitions: ImmPointer[UInt64, ImmStaticOrigin]
+    var start: UInt64
+    var matches: UInt64
+
+
+@inline(.never)
+def _execute_static_bits[
+    search: Bool
+](program: _StaticBitProgram, text: StringSpan, search_start: Int) -> Bool:
+    """Share the byte loop while keeping each program in static storage."""
+    var active = program.start
+    for position in range(search_start, text.byte_length()):
+        var pending = (
+            active & program.masks[unsafe_offset=Int(text.as_bytes()[position])]
+        )
+        comptime if search:
+            if pending & program.matches != 0:
+                return True
+        else:
+            if position + 1 == text.byte_length():
+                return pending & program.matches != 0
+        var following = program.start if search else UInt64(0)
+        while pending != 0:
+            var pc = Int(count_trailing_zeros(pending))
+            pending &= pending - 1
+            following |= program.transitions[unsafe_offset=pc]
+        comptime if not search:
+            if following == 0:
+                return False
+        active = following
+    return False
+
+
+@inline(.always)
+def _static_bit_program[
+    state_count: Int,
+    masks: StaticTuple[UInt64, 256],
+    transitions: StaticTuple[UInt64, state_count],
+    start: UInt64,
+    matches: UInt64,
+]() -> _StaticBitProgram:
+    ref mask_data = global_constant[masks]()
+    ref transition_data = global_constant[transitions]()
+    return _StaticBitProgram(
+        Pointer(to=mask_data).unsafe_bitcast[UInt64](),
+        Pointer(to=transition_data).unsafe_bitcast[UInt64](),
+        start,
+        matches,
+    )
 
 
 @inline(.always)
@@ -185,12 +245,24 @@ def _nfa_search_static_bits[
 ](text: StringSpan, search_start: Int) -> Bool:
     """Run a small assertion-free NFA using compile-time closure tables."""
     comptime start = _static_epsilon_closure[state_count, program](start_pc)
+    comptime if start.matched:
+        return True
     comptime accept_masks = _static_accept_masks[state_count, program]()
     comptime transition_data = _static_transitions[state_count, program]()
     comptime transitions = transition_data[0]
     comptime transition_matches = transition_data[1]
-    if start.matched:
-        return True
+    comptime if state_count > 16:
+        return _execute_static_bits[True](
+            _static_bit_program[
+                state_count,
+                accept_masks,
+                transitions,
+                start.consuming,
+                transition_matches,
+            ](),
+            text,
+            search_start,
+        )
     var active = start.consuming
     for position in range(search_start, text.byte_length()):
         var pending = active & accept_masks[Int(text.as_bytes()[position])]
@@ -283,6 +355,18 @@ def _nfa_full_static_bits[
     comptime transition_data = _static_transitions[state_count, program]()
     comptime transitions = transition_data[0]
     comptime transition_matches = transition_data[1]
+    comptime if state_count > 16:
+        return _execute_static_bits[False](
+            _static_bit_program[
+                state_count,
+                accept_masks,
+                transitions,
+                start.consuming,
+                transition_matches,
+            ](),
+            text,
+            0,
+        )
     var active = start.consuming
     for position in range(text.byte_length()):
         var pending = active & accept_masks[Int(text.as_bytes()[position])]
@@ -334,7 +418,7 @@ def _nfa_search_from[regex: Regex](text: StringSpan, search_start: Int) -> Bool:
     comptime compiled = _compile_program(regex.nodes, regex.root)
     comptime start_pc = compiled[1]
     comptime state_count = len(compiled[0])
-    comptime program = _materialize_program[compiled[0], state_count]()
+    comptime program = _materialize_program[state_count](compiled[0])
     comptime if state_count <= 64:
         comptime if not _program_has_assertions[state_count, program]():
             return _nfa_search_static_bits[
@@ -403,7 +487,7 @@ def _nfa_find_from[
     comptime compiled = _compile_program(regex.nodes, regex.root)
     comptime start_pc = compiled[1]
     comptime state_count = len(compiled[0])
-    comptime program = _materialize_program[compiled[0], state_count]()
+    comptime program = _materialize_program[state_count](compiled[0])
     comptime unanchored = not _is_start_anchored[regex.nodes, regex.root]()
     return _nfa_ordered_match[state_count, program, start_pc, unanchored](
         text, search_start
@@ -418,7 +502,7 @@ def _nfa_match_at[
     comptime compiled = _compile_program(regex.nodes, regex.root)
     comptime start_pc = compiled[1]
     comptime state_count = len(compiled[0])
-    comptime program = _materialize_program[compiled[0], state_count]()
+    comptime program = _materialize_program[state_count](compiled[0])
     return _nfa_ordered_match[state_count, program, start_pc, False](
         text, start
     )
@@ -434,7 +518,7 @@ def _nfa_find_captures[
     comptime compiled = _compile_program(regex.nodes, regex.capture_root)
     comptime start_pc = compiled[1]
     comptime state_count = len(compiled[0])
-    comptime program = _materialize_program[compiled[0], state_count]()
+    comptime program = _materialize_program[state_count](compiled[0])
     comptime unanchored = not _is_start_anchored[regex.nodes, regex.root]()
     return _nfa_ordered_capture_match[
         state_count, regex.capture_count, program, start_pc, unanchored
@@ -442,7 +526,7 @@ def _nfa_find_captures[
 
 
 # Share large capture executors across callers. Small programs stay inline.
-@no_inline
+@inline(.never)
 def _large_capture_participation[
     state_count: Int,
     program: StaticTuple[_NFAInstruction, state_count],
@@ -462,7 +546,7 @@ def _nfa_find_capture_participation[
     comptime compiled = _compile_program(regex.nodes, regex.capture_root)
     comptime start_pc = compiled[1]
     comptime state_count = len(compiled[0])
-    comptime program = _materialize_program[compiled[0], state_count]()
+    comptime program = _materialize_program[state_count](compiled[0])
     comptime unanchored = not _is_start_anchored[regex.nodes, regex.root]()
     comptime guard state_count > 64 else:
         return _nfa_ordered_capture_participation[
@@ -483,7 +567,7 @@ def _nfa_match_captures_at[
     comptime compiled = _compile_program(regex.nodes, regex.capture_root)
     comptime start_pc = compiled[1]
     comptime state_count = len(compiled[0])
-    comptime program = _materialize_program[compiled[0], state_count]()
+    comptime program = _materialize_program[state_count](compiled[0])
     return _nfa_ordered_capture_match[
         state_count, regex.capture_count, program, start_pc, False
     ](text, start)
@@ -495,7 +579,7 @@ def _nfa_full_match[regex: Regex](text: StringSpan) -> Bool:
     comptime compiled = _compile_program(regex.nodes, regex.root)
     comptime start_pc = compiled[1]
     comptime state_count = len(compiled[0])
-    comptime program = _materialize_program[compiled[0], state_count]()
+    comptime program = _materialize_program[state_count](compiled[0])
     # Match priority cannot change a Boolean full-match result. Small NFAs can
     # therefore use one bit per state instead of carrying ordered thread starts.
     comptime if state_count <= 64:
@@ -507,9 +591,9 @@ def _nfa_full_match[regex: Regex](text: StringSpan) -> Bool:
     comptime strict = _compile_program(regex.nodes, regex.root, True)
     comptime ordered_start_pc = strict[1]
     comptime ordered_state_count = len(strict[0])
-    comptime ordered_program = _materialize_program[
-        strict[0], ordered_state_count
-    ]()
+    comptime ordered_program = _materialize_program[ordered_state_count](
+        strict[0]
+    )
     var result = _nfa_ordered_match[
         ordered_state_count, ordered_program, ordered_start_pc, False
     ](text, 0)

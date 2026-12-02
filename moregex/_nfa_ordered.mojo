@@ -208,16 +208,18 @@ def _ordered_result[
     return _NFAOrderedResult(_MatchSpan(start, end), groups, slots)
 
 
-@no_inline
+@inline(.never)
 def _execute_ordered_program[
     state_count: Int,
     slot_count: Int,
     track_groups: Bool,
     track_offsets: Bool,
-    start_pc: Int,
     unanchored: Bool,
 ](
-    program: _OrderedProgramView, text: StringSpan, search_start: Int
+    program: _OrderedProgramView,
+    text: StringSpan,
+    search_start: Int,
+    start_pc: Int,
 ) -> Optional[_NFAOrderedResult[slot_count]]:
     """Run one prioritized executor with compile-time-selected payloads."""
     # Each pair of views has one owner and lifetime, allowing descriptor swaps.
@@ -437,9 +439,8 @@ def _nfa_ordered_execute[
         slot_count,
         track_groups,
         track_offsets,
-        start_pc,
         unanchored,
-    ](view, text, search_start)
+    ](view, text, search_start, start_pc)
 
 
 @inline(.always)

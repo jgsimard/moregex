@@ -76,7 +76,7 @@ def count_span[regex: Regex](text: StringSpan) -> Int:
     return _count_impl[regex, False](text)
 
 
-@inline(.always)
+@inline(.never)
 def count_captures_span[regex: Regex](text: StringSpan) raises -> Int:
     """Count participating groups in all non-overlapping matches."""
     comptime guard not regex.uses_table else:
@@ -199,7 +199,7 @@ def _grep_capture_lines[regex: Regex](text: String) raises -> Int:
     return total
 
 
-@inline(.always)
+@inline(.never)
 def count_matching_lines[regex: Regex](text: String) -> Int:
     """Count input lines containing a match."""
     comptime guard not regex.uses_table else:
@@ -218,7 +218,7 @@ def count_matching_lines[regex: Regex](text: String) -> Int:
     return _grep_search_lines[regex](text)
 
 
-@inline(.always)
+@inline(.never)
 def count_line_captures[regex: Regex](text: String) raises -> Int:
     """Count capture participation after matching each input line."""
     comptime guard not regex.uses_table else:
@@ -298,7 +298,7 @@ def count_spans_span[patterns: RegexSet](text: StringSpan) -> Int:
     return _set_count[patterns, True](text)
 
 
-@inline(.always)
+@inline(.never)
 def count_captures_span[patterns: RegexSet](text: StringSpan) raises -> Int:
     from ._set import _set_count_captures
 

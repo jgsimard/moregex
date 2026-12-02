@@ -1,7 +1,9 @@
 """Exhaustive scalar/SIMD equivalence checks for every byte class."""
 
+comptime TEST_FUNCTIONS = __functions_in_module()
+
 from std.math import iota
-from std.testing import TestSuite, assert_equal, assert_false, assert_true
+from std.testing import assert_equal, assert_false, assert_true
 
 from moregex import Regex, count, count_spans, search
 
@@ -20,6 +22,7 @@ from moregex._ast import (
 from moregex._common import CLASS_SIMD_WIDTH, _accepts_class, _class_mask
 
 
+@inline(.never)
 def check_class[kind: Int]() raises:
     comptime width = 16
     for base in range(0, 256, width):
@@ -66,7 +69,3 @@ def test_masked_search_and_unicode_tails() raises:
         assert_equal(count_spans[dot](text), padding + 6)
         assert_equal(count[dotall](text), padding + 3)
         assert_equal(count_spans[dotall](text), padding + 7)
-
-
-def run_tests[_discovery: Bool = True]() raises:
-    TestSuite.discover_tests[__functions_in_module()]().run()

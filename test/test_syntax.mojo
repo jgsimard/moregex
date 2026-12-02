@@ -1,4 +1,6 @@
-from std.testing import TestSuite, assert_equal, assert_false, assert_true
+comptime TEST_FUNCTIONS = __functions_in_module()
+
+from std.testing import assert_equal, assert_false, assert_true
 
 from moregex import Regex, count, count_spans, finditer, matches
 
@@ -114,7 +116,3 @@ def test_bounded_line_gap_normalization() raises:
     for item in found:
         expected += item.end() - item.start()
     assert_equal(count_spans[gap](text), expected)
-
-
-def run_tests[_discovery: Bool = True]() raises:
-    TestSuite.discover_tests[__functions_in_module()]().run()

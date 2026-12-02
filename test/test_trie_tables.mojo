@@ -1,6 +1,8 @@
 """Immutable literal tables preserve leftmost starts, rank and exact matches."""
 
-from std.testing import TestSuite, assert_equal, assert_false
+comptime TEST_FUNCTIONS = __functions_in_module()
+
+from std.testing import assert_equal, assert_false
 from moregex import RegexSet, count, count_spans
 from moregex._syntax import _plain_alternatives, _plain_alternation_info
 from moregex._trie import (
@@ -39,14 +41,15 @@ def tags(patterns: List[String]) -> List[Int]:
     return result^
 
 
-def literal_reference[
-    patterns: List[String]
-](text: String, start: Int) -> Optional[_Expected]:
+@inline(.never)
+def literal_reference(
+    patterns: List[String], text: String, start: Int
+) -> Optional[_Expected]:
     var best = -1
     var end = -1
     var tag = -1
-    comptime for rank in range(len(patterns)):
-        comptime pattern = patterns[rank]
+    for rank in range(len(patterns)):
+        ref pattern = patterns[rank]
         var hit = text.find(pattern, start).or_else(-1)
         if hit >= 0 and (best < 0 or hit < best):
             best = hit
@@ -57,15 +60,20 @@ def literal_reference[
     return _Expected(best, end, tag)
 
 
+@inline(.never)
 def check_literals[patterns: List[String]](text: String) raises:
     var program = _trie_program[patterns, tags(patterns)]()
+    var reference_patterns = List[String]()
+    comptime for rank in range(len(patterns)):
+        comptime pattern = patterns[rank]
+        reference_patterns.append(pattern)
     for start in range(text.byte_length() + 1):
         if (
             start < text.byte_length()
             and Int(text.as_bytes()[start]) & 0xC0 == 0x80
         ):
             continue
-        var expected = literal_reference[patterns](text, start)
+        var expected = literal_reference(reference_patterns, text, start)
         var actual = _trie_find(program, text, start)
         assert_equal(Bool(actual), Bool(expected))
         if expected:
@@ -86,8 +94,7 @@ def check_literals[patterns: List[String]](text: String) raises:
             assert_equal(found.pattern, wanted.tag)
     assert_false(Bool(_trie_find(program, text, text.byte_length() + 1)))
     var full = False
-    comptime for rank in range(len(patterns)):
-        comptime pattern = patterns[rank]
+    for pattern in reference_patterns:
         full = full or text == pattern
     assert_equal(_trie_full(program, text), full)
     assert_equal(
@@ -285,6 +292,7 @@ def test_packed_fields_and_unaligned_loads() raises:
         assert_equal(_trie_byte(bytes, value * 2), value)
 
 
+@inline(.never)
 def check_run_filter[values: List[String]](text: String) raises:
     comptime prepared_tags = tags(values)
     comptime profile = _run_profile(values)
@@ -469,7 +477,3 @@ def test_source_trie_matches_literal_list_builder() raises:
     assert_equal(actual.edges, expected.edges)
     assert_equal(actual.dense, expected.dense)
     assert_equal(actual.maximum, expected.maximum)
-
-
-def run_tests[_discovery: Bool = True]() raises:
-    TestSuite.discover_tests[__functions_in_module()]().run()

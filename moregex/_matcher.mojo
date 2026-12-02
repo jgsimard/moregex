@@ -20,7 +20,7 @@ from ._ast_matcher import _match_node
 from ._delimited import _literal_delimited_plan, _matches_literal_delimited
 
 
-@inline(.always)
+@inline(.never)
 def _matches_span_impl[regex: Regex](text: StringSpan) -> Bool:
     comptime guard not regex.uses_table else:
         return _large_matches[regex](text)

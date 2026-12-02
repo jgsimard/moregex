@@ -1,15 +1,31 @@
 """Compare prepared ASCII count execution with the ordered NFA."""
-from std.testing import TestSuite, assert_equal, assert_true, assert_false
+comptime TEST_FUNCTIONS = __functions_in_module()
+
+from std.testing import assert_equal, assert_true, assert_false
 from moregex import Regex, count_captures_bytes, grep_captures_bytes
-from moregex._ascii_dfa import _ascii_dfa, _ascii_dfa_count
-from moregex._table import _table_program, _table_count
+from moregex._ascii_dfa import (
+    _ascii_dfa,
+    _ascii_dfa_count,
+    _ascii_dfa_transition,
+)
+from moregex._table import _freeze, _table_program, _table_count
 
 
+def test_packed_transitions() raises:
+    comptime table = _freeze[
+        String("\x00\x00\x7f\x00\x00\x01\x7f\x01\x7f\x03\x7f\x7f")
+    ]()
+    var values: List[Int] = [0, 127, 128, 255, 511, 16383]
+    for offset, expected in enumerate(values):
+        assert_equal(_ascii_dfa_transition(StringSpan(table), offset), expected)
+
+
+@inline(.never)
 def check[regex: Regex]() raises:
-    comptime plan = _ascii_dfa(regex)
-    comptime available = Bool(plan)
+    var plan = _ascii_dfa[regex]()
+    var available = Bool(plan)
     assert_true(available)
-    comptime if plan:
+    if plan:
         var program = _table_program[regex]()
         for text in List[String](
             "",
@@ -26,7 +42,7 @@ def check[regex: Regex]() raises:
             "a\x00b",
             __list_literal__=None,
         ):
-            var actual = _ascii_dfa_count[plan.unsafe_value()](text)
+            var actual = _ascii_dfa_count(plan.unsafe_value(), text)
             assert_true(Bool(actual))
             assert_equal(actual.unsafe_value(), _table_count[0](program, text))
         var seed = UInt64(8197)
@@ -45,11 +61,11 @@ def check[regex: Regex]() raises:
                     )
                 )
             assert_equal(
-                _ascii_dfa_count[plan.unsafe_value()](text).unsafe_value(),
+                _ascii_dfa_count(plan.unsafe_value(), text).unsafe_value(),
                 _table_count[0](program, text),
             )
-        assert_false(Bool(_ascii_dfa_count[plan.unsafe_value()]("é")))
-        assert_false(Bool(_ascii_dfa_count[plan.unsafe_value()]("a\nb")))
+        assert_false(Bool(_ascii_dfa_count(plan.unsafe_value(), "é")))
+        assert_false(Bool(_ascii_dfa_count(plan.unsafe_value(), "a\nb")))
 
 
 def test_priority_greediness_and_assertions() raises:
@@ -66,8 +82,8 @@ def test_priority_greediness_and_assertions() raises:
 
 
 def test_nullable_and_byte_fallback() raises:
-    comptime nullable = _ascii_dfa(Regex("a*"))
-    comptime available = Bool(nullable)
+    var nullable = _ascii_dfa[Regex("a*")]()
+    var available = Bool(nullable)
     assert_false(available)
     var data: List[UInt8] = [97, 0xFF, 97, 32, 0xC3, 0xA9, 10]
     assert_equal(
@@ -82,7 +98,3 @@ def test_nullable_and_byte_fallback() raises:
     assert_equal(
         count_captures_bytes[Regex("((?s:.+))", unicode=True)](Span(data)), 4
     )
-
-
-def run_tests[_discovery: Bool = True]() raises:
-    TestSuite.discover_tests[__functions_in_module()]().run()

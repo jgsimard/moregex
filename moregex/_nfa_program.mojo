@@ -103,7 +103,7 @@ def _emit_byte_range_instruction(
     high: Int,
     excluded: Int = -1,
 ) -> Int:
-    var masks = StaticTuple[UInt64, 4](0)
+    var masks = StaticTuple[UInt64, 4](fill=0)
     for value in range(low, high + 1):
         if value != excluded:
             masks[value // 64] |= UInt64(1) << UInt64(value % 64)
@@ -291,9 +291,9 @@ def _compile_program(
 
 
 def _materialize_program[
-    program: List[_NFAInstruction], size: Int
-]() -> StaticTuple[_NFAInstruction, size]:
+    size: Int
+](program: List[_NFAInstruction]) -> StaticTuple[_NFAInstruction, size]:
     var result = StaticTuple[_NFAInstruction, size]()
-    comptime for i in range(size):
-        result[i] = materialize[program[i]]()
+    for i in range(size):
+        result[i] = program[i]
     return result

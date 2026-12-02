@@ -1,5 +1,7 @@
 """Multi-pattern priority, IDs, spans, flag scope and empty iteration."""
-from std.testing import TestSuite, assert_equal, assert_true, assert_false
+comptime TEST_FUNCTIONS = __functions_in_module()
+
+from std.testing import assert_equal, assert_true, assert_false
 from moregex import (
     RegexSet,
     count,
@@ -65,7 +67,3 @@ def test_unicode_set_and_offsets() raises:
     )
     assert_true(search[folded]("шерлок"))
     assert_equal(find[folded]("!ς").unsafe_value().pattern_id(), 1)
-
-
-def run_tests[_discovery: Bool = True]() raises:
-    TestSuite.discover_tests[__functions_in_module()]().run()

@@ -1,5 +1,7 @@
 """Large pattern execution, unbounded source arity and capture payloads."""
-from std.testing import TestSuite, assert_equal, assert_true, assert_false
+comptime TEST_FUNCTIONS = __functions_in_module()
+
+from std.testing import assert_equal, assert_true, assert_false
 from moregex import (
     Regex,
     count,
@@ -22,6 +24,7 @@ def alternatives(size: Int) -> String:
     return pattern
 
 
+@inline(.never)
 def check_captures[size: Int]() raises:
     comptime regex = Regex("(a)" * size)
     var text = "a" * size
@@ -106,7 +109,3 @@ def test_large_repeat_priority_and_flags() raises:
     assert_true(matches[whitespace]("\t\x0B\x0C "))
     comptime shorthand = Regex("\\s+")
     assert_true(matches[shorthand]("\t\n\x0B\x0C\r "))
-
-
-def run_tests[_discovery: Bool = True]() raises:
-    TestSuite.discover_tests[__functions_in_module()]().run()

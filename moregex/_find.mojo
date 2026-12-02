@@ -1336,7 +1336,7 @@ def _find_numbered_span[
         return RegexMatch[regex.capture_count](starts, ends)
 
 
-@inline(.always)
+@inline(.never)
 def find_span[
     regex: Regex
 ](text: StringSpan, start: Int = 0) -> Optional[

@@ -1,12 +1,15 @@
 """Bounded byte prefixes preserve ordering, assertions and variable UTF-8 folds."""
 
-from std.testing import TestSuite, assert_equal, assert_true, assert_false
+comptime TEST_FUNCTIONS = __functions_in_module()
+
+from std.testing import assert_equal, assert_true, assert_false
 from moregex import Regex, count, count_spans, count_span, count_spans_span
 from moregex._finite_prefix import _finite_prefix_plan, _count_finite_prefix
 from moregex._table import _table_from, _table_count
 from moregex._simd import CLASS_SIMD_WIDTH
 
 
+@inline(.never)
 def check_prefix[regex: Regex](text: StringSpan) raises:
     comptime possible = _finite_prefix_plan(regex)
     comptime selected = Bool(possible)
@@ -82,7 +85,3 @@ def test_planner_rejects_unbounded_nullable_literal_and_ascii_shapes() raises:
             _finite_prefix_plan(Regex(pattern, unicode=True))
         )
         assert_false(selected)
-
-
-def run_tests[_discovery: Bool = True]() raises:
-    TestSuite.discover_tests[__functions_in_module()]().run()

@@ -1,6 +1,8 @@
 """Equivalence tests for generic fallback execution plans."""
 
-from std.testing import TestSuite, assert_equal
+comptime TEST_FUNCTIONS = __functions_in_module()
+
+from std.testing import assert_equal
 
 from moregex import Regex, matches
 from moregex._common import CLASS_SIMD_WIDTH, _match_checksum
@@ -9,6 +11,7 @@ from moregex._execute import _count_planned, _search_planned
 from moregex._nfa import _nfa_full_match, _nfa_match_at
 
 
+@inline(.never)
 def reference_count[regex: Regex, sum_spans: Bool](text: StringSpan) -> Int:
     """Count with the original match-at-every-position fallback algorithm."""
     var total = 0
@@ -24,6 +27,7 @@ def reference_count[regex: Regex, sum_spans: Bool](text: StringSpan) -> Int:
     return total
 
 
+@inline(.never)
 def reference_search[regex: Regex](text: StringSpan) -> Bool:
     for start in range(text.byte_length() + 1):
         if _match_node[regex.nodes, regex.root](text, start):
@@ -223,7 +227,3 @@ def test_generic_byte_run_semantics() raises:
         assert_ast_nfa_equivalent[dotall](span, 0)
         assert_ast_nfa_equivalent[lazy_suffix](span, 0)
         assert_ast_nfa_equivalent[empty](span, 0)
-
-
-def run_tests[_discovery: Bool = True]() raises:
-    TestSuite.discover_tests[__functions_in_module()]().run()

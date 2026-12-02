@@ -1,6 +1,8 @@
 """Focused tests for shared AST analysis primitives."""
 
-from std.testing import TestSuite, assert_equal, assert_false, assert_true
+comptime TEST_FUNCTIONS = __functions_in_module()
+
+from std.testing import assert_equal, assert_false, assert_true
 
 from moregex import Regex, count, matches
 from moregex._normalization import _append_range
@@ -137,6 +139,7 @@ def test_required_atom_and_prefilter_selection_ties() raises:
     assert_equal(value, "zz")
 
 
+@inline(.never)
 def check_scanner_analysis_flags[
     regex: Regex, selective_start: Bool, backtracking_risk: Bool
 ]() raises:
@@ -163,8 +166,8 @@ def test_scanner_analysis_repeat_context_and_selectivity() raises:
 
 
 def coverage_union_fixture() -> List[RegexNode]:
-    var lows = StaticTuple[Int, 32](0)
-    var highs = StaticTuple[Int, 32](0)
+    var lows = StaticTuple[Int, 32](fill=0)
+    var highs = StaticTuple[Int, 32](fill=0)
     lows[0] = -7
     highs[0] = 64
     lows[1] = 63
@@ -295,8 +298,8 @@ def test_bracket_masks_word_edges_negation_and_overlaps() raises:
     for low in bounds:
         for high in bounds:
             for negated in range(2):
-                var lows = StaticTuple[Int, 32](0)
-                var highs = StaticTuple[Int, 32](0)
+                var lows = StaticTuple[Int, 32](fill=0)
+                var highs = StaticTuple[Int, 32](fill=0)
                 lows[0] = low
                 highs[0] = high
                 var node = BracketClassNode(lows, highs, 1, negated != 0)
@@ -309,8 +312,8 @@ def test_bracket_masks_word_edges_negation_and_overlaps() raises:
                     )
                     checked += 1
     for seed in range(64):
-        var lows = StaticTuple[Int, 32](0)
-        var highs = StaticTuple[Int, 32](0)
+        var lows = StaticTuple[Int, 32](fill=0)
+        var highs = StaticTuple[Int, 32](fill=0)
         var count = seed % 9
         for i in range(count):
             lows[i] = ((seed * 37 + i * 19) % 300) - 20
@@ -425,10 +428,10 @@ def prefix_mask_scoring_fixture() -> _PrefixPrefilter:
     var lows: Array[Int, 8] = [0, 0xC2, 0xF4, 0xF5, 97, 0xC1, 0, 0]
     var highs: Array[Int, 8] = [16, 0xC2, 0xF4, 0xF5, 98, 0xC1, 0, 15]
     var nodes = List[RegexNode]()
-    var items = StaticTuple[Int, 32](0)
+    var items = StaticTuple[Int, 32](fill=0)
     for i in range(8):
-        var low = StaticTuple[Int, 32](0)
-        var high = StaticTuple[Int, 32](0)
+        var low = StaticTuple[Int, 32](fill=0)
+        var high = StaticTuple[Int, 32](fill=0)
         low[0] = lows[i]
         high[0] = highs[i]
         items[i] = i
@@ -441,6 +444,7 @@ def prefix_mask_scoring_fixture() -> _PrefixPrefilter:
     return _prefix_prefilter(nodes, 8)
 
 
+@inline(.never)
 def check_prefix_mask_scoring(plan: _PrefixPrefilter) -> Bool:
     # C2..F4 receives a penalty; C1/F5 are ordinary singleton byte sets.
     # Empty and >16-member sets are excluded; equal scores retain byte order.
@@ -462,7 +466,3 @@ def test_prefix_mask_scoring_and_ordering() raises:
     comptime valid = check_prefix_mask_scoring(prefix_mask_scoring_fixture())
     assert_true(valid)
     assert_true(check_prefix_mask_scoring(prefix_mask_scoring_fixture()))
-
-
-def run_tests[_discovery: Bool = True]() raises:
-    TestSuite.discover_tests[__functions_in_module()]().run()

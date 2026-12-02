@@ -25,6 +25,7 @@ from ._common import (
 )
 
 from ._byte_predicates import _build_bracket_masks
+from ._program_size import _program_states
 from ._analysis import _is_one_byte_class_node
 from ._byte_scan import _one_byte_run_end
 
@@ -103,7 +104,7 @@ def _alternation_has_unique_width(
     return True
 
 
-@no_inline
+@inline(.never)
 def _match_disjoint_alternation[
     nodes: List[RegexNode], node_index: Int
 ](text: StringSpan, start: Int) -> Optional[_MatchResult]:
@@ -246,7 +247,7 @@ def _match_sequence_from[
 
 
 @inline(.always)
-def _match_node[
+def _match_node_impl[
     nodes: List[RegexNode], node_index: Int
 ](text: StringSpan, start: Int) -> Optional[_MatchResult]:
     comptime node = nodes[node_index]
@@ -317,3 +318,46 @@ def _match_node[
             return _match_sequence_from[nodes, sequence, 0](text, start)
         case .Capture(capture):
             return _match_node[nodes, capture.child](text, start)
+
+
+@inline(.never)
+def _match_large_node[
+    nodes: List[RegexNode], node_index: Int
+](text: StringSpan, start: Int) -> Optional[_MatchResult]:
+    return _match_node_impl[nodes, node_index](text, start)
+
+
+@inline(.always)
+def _match_node[
+    nodes: List[RegexNode], node_index: Int
+](text: StringSpan, start: Int) -> Optional[_MatchResult]:
+    comptime node = nodes[node_index]
+    # Keep folded literal sequences inline: their short alternatives depend
+    # on continuation folding. Bound duplication for larger repeated trees.
+    comptime if (
+        node.isa[OrNode]() or node.isa[SequenceNode]() or node.isa[RepeatNode]()
+    ) and _contains_repeat(nodes, node_index) and _program_states(
+        nodes, node_index
+    ) > 16:
+        return _match_large_node[nodes, node_index](text, start)
+    return _match_node_impl[nodes, node_index](text, start)
+
+
+def _contains_repeat(nodes: List[RegexNode], index: Int) -> Bool:
+    ref node = nodes[index]
+    match node:
+        case .Repeat(_):
+            return True
+        case .Capture(capture):
+            return _contains_repeat(nodes, capture.child)
+        case .Sequence(sequence):
+            for item in range(sequence.count):
+                if _contains_repeat(nodes, sequence.items[item]):
+                    return True
+        case .Or(alternation):
+            for option in range(alternation.count):
+                if _contains_repeat(nodes, alternation.options[option]):
+                    return True
+        case _:
+            pass
+    return False

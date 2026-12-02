@@ -273,18 +273,24 @@ def _utf8_ascii_masks[
     nodes: List[RegexNode], node_index: Int
 ]() -> StaticTuple[UInt64, 2]:
     """Build the accepted ASCII bytes for a normalized UTF-8 class."""
+    return comptime (_build_utf8_ascii_masks(nodes, node_index))
+
+
+def _build_utf8_ascii_masks(
+    nodes: List[RegexNode], node_index: Int
+) -> StaticTuple[UInt64, 2]:
     var masks = StaticTuple[UInt64, 2]()
-    comptime alternation = nodes[node_index][OrNode]
-    comptime for option in range(alternation.count):
-        comptime node = nodes[alternation.options[option]]
-        comptime guard node.isa[BracketClassNode]() else:
+    for word in range(2):
+        masks[word] = 0
+    ref alternation = nodes[node_index][OrNode]
+    for option in range(alternation.count):
+        ref node = nodes[alternation.options[option]]
+        if not node.isa[BracketClassNode]():
             continue
-        comptime bracket = node[BracketClassNode]
-        comptime for item in range(bracket.count):
-            comptime for value in range(
-                bracket.lows[item], bracket.highs[item] + 1
-            ):
-                comptime if value < 128:
+        ref bracket = node[BracketClassNode]
+        for item in range(bracket.count):
+            for value in range(bracket.lows[item], bracket.highs[item] + 1):
+                if value < 128:
                     masks[value >> 6] |= UInt64(1) << UInt64(value & 63)
     return masks
 
@@ -293,31 +299,37 @@ def _utf8_two_byte_suffix_masks[
     nodes: List[RegexNode], node_index: Int
 ]() -> StaticTuple[UInt64, 128]:
     """Build continuation-byte masks for UTF-8 leads 0xC0 through 0xDF."""
+    return comptime (_build_utf8_two_byte_suffix_masks(nodes, node_index))
+
+
+def _build_utf8_two_byte_suffix_masks(
+    nodes: List[RegexNode], node_index: Int
+) -> StaticTuple[UInt64, 128]:
     var masks = StaticTuple[UInt64, 128]()
-    comptime alternation = nodes[node_index][OrNode]
-    comptime for option in range(alternation.count):
-        comptime node = nodes[alternation.options[option]]
-        comptime guard node.isa[SequenceNode]() else:
+    for word in range(128):
+        masks[word] = 0
+    ref alternation = nodes[node_index][OrNode]
+    for option in range(alternation.count):
+        ref node = nodes[alternation.options[option]]
+        if not node.isa[SequenceNode]():
             continue
-        comptime sequence = node[SequenceNode]
-        comptime guard sequence.count == 2 else:
+        ref sequence = node[SequenceNode]
+        if sequence.count != 2:
             continue
-        comptime lead = nodes[sequence.items[0]][BracketClassNode]
-        comptime suffix = nodes[sequence.items[1]][BracketClassNode]
-        comptime for lead_item in range(lead.count):
-            comptime for lead_value in range(
+        ref lead = nodes[sequence.items[0]][BracketClassNode]
+        ref suffix = nodes[sequence.items[1]][BracketClassNode]
+        for lead_item in range(lead.count):
+            for lead_value in range(
                 lead.lows[lead_item], lead.highs[lead_item] + 1
             ):
-                comptime guard 0xC0 <= lead_value <= 0xDF else:
+                if not (0xC0 <= lead_value <= 0xDF):
                     continue
-                comptime for suffix_item in range(suffix.count):
-                    comptime for suffix_value in range(
+                for suffix_item in range(suffix.count):
+                    for suffix_value in range(
                         suffix.lows[suffix_item],
                         suffix.highs[suffix_item] + 1,
                     ):
-                        comptime slot = (
-                            (lead_value - 0xC0) * 4 + (suffix_value >> 6)
-                        )
+                        var slot = (lead_value - 0xC0) * 4 + (suffix_value >> 6)
                         masks[slot] |= UInt64(1) << UInt64(suffix_value & 63)
     return masks
 

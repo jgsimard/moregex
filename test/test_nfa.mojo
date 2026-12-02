@@ -1,6 +1,8 @@
 """Correctness checks for generic Thompson-NFA execution."""
 
-from std.testing import TestSuite, assert_equal, assert_true
+comptime TEST_FUNCTIONS = __functions_in_module()
+
+from std.testing import assert_equal, assert_true
 
 from moregex import Regex, search
 from moregex._nfa import (
@@ -10,6 +12,7 @@ from moregex._nfa import (
     _nfa_full_match,
     _nfa_match_captures_at,
     _nfa_search,
+    _nfa_search_from,
     _static_accept_masks,
 )
 
@@ -306,7 +309,7 @@ def test_large_alternating_capture_threads_reset_unmatched_groups() raises:
     assert_equal(Bool(_nfa_find_captures[regex](span, offset)), False)
 
 
-@no_inline
+@inline(.never)
 def byte_range_masks_match_scalar_ranges() -> Bool:
     var lows: Array[Int, 8] = [0, 0, 63, 127, 191, 255, 32, 128]
     var highs: Array[Int, 8] = [127, 255, 64, 128, 192, 255, 31, 254]
@@ -362,5 +365,25 @@ def test_shared_executor_keeps_programs_distinct() raises:
         assert_equal(right.ends[2], width)
 
 
-def run_tests[_discovery: Bool = True]() raises:
-    TestSuite.discover_tests[__functions_in_module()]().run()
+def test_shared_bit_executor_uses_each_program_and_search_offset() raises:
+    comptime first = Regex("(?:ab|cd){6}")
+    comptime second = Regex("(?:ef|gh){6}")
+    var left = "abcdabcdabcd"
+    var right = "efghefghefgh"
+    for iteration in range(4):
+        var text = left if iteration % 2 == 0 else right
+        var span = text[byte = 0 : text.byte_length()]
+        assert_equal(_nfa_search[first](span), iteration % 2 == 0)
+        assert_equal(_nfa_full_match[first](span), iteration % 2 == 0)
+        assert_equal(_nfa_search[second](span), iteration % 2 != 0)
+        assert_equal(_nfa_full_match[second](span), iteration % 2 != 0)
+        var prefixed = "!" + text + "?"
+        var input = prefixed[byte = 0 : prefixed.byte_length()]
+        assert_equal(_nfa_search[first](input), iteration % 2 == 0)
+        assert_equal(_nfa_search[second](input), iteration % 2 != 0)
+        assert_equal(_nfa_search_from[first](input, 1), iteration % 2 == 0)
+        assert_equal(_nfa_search_from[second](input, 1), iteration % 2 != 0)
+        assert_equal(_nfa_search_from[first](input, 2), False)
+        assert_equal(_nfa_search_from[second](input, 2), False)
+        assert_equal(_nfa_full_match[first](input), False)
+        assert_equal(_nfa_full_match[second](input), False)

@@ -248,6 +248,31 @@ def _alternation_byte[
         return literal.value.as_bytes()[position]
 
 
+def _build_alternation_nibble_table[
+    width: Int
+](
+    nodes: List[RegexNode],
+    alternation: OrNode,
+    position: Int,
+    casefold: Bool,
+    high: Bool,
+) -> SIMD[.uint8, width]:
+    var table = SIMD[.uint8, width]()
+    for option in range(alternation.count):
+        var byte: Int
+        if casefold:
+            ref sequence = nodes[alternation.options[option]][SequenceNode]
+            ref letter = nodes[sequence.items[position]][BracketClassNode]
+            byte = letter.lows[0] | 0x20
+        else:
+            ref literal = nodes[alternation.options[option]][LiteralNode]
+            byte = Int(literal.value.as_bytes()[position])
+        var nibble = (byte >> 4) if high else (byte & 0xF)
+        for lane in range(nibble, width, 16):
+            table[lane] |= UInt8(1 << option)
+    return table
+
+
 @inline(.always)
 def _alternation_nibble_table[
     nodes: List[RegexNode],
@@ -257,20 +282,11 @@ def _alternation_nibble_table[
     high: Bool,
     width: Int,
 ]() -> SIMD[.uint8, width]:
-    var table = SIMD[.uint8, width]()
-    comptime for lane in range(width):
-        var bits = 0
-        comptime for option in range(alternation.count):
-            comptime byte = Int(
-                _alternation_byte[
-                    nodes, alternation, position, False, casefold, option
-                ]()
-            )
-            comptime value = (byte >> 4) if high else (byte & 0xF)
-            comptime if value == lane % 16:
-                bits |= 1 << option
-        table[lane] = UInt8(bits)
-    return table
+    return comptime (
+        _build_alternation_nibble_table[width](
+            nodes, alternation, position, casefold, high
+        )
+    )
 
 
 @inline(.always)

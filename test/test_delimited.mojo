@@ -1,6 +1,8 @@
 """Literal-delimited templates and equivalence with the ordered NFA."""
 
-from std.testing import TestSuite, assert_equal, assert_false, assert_true
+comptime TEST_FUNCTIONS = __functions_in_module()
+
+from std.testing import assert_equal, assert_false, assert_true
 
 from moregex import (
     Regex,
@@ -178,7 +180,3 @@ def test_template_exhaustive_nfa_equivalence() raises:
             assert_delimited_equivalent[dotall](text)
             assert_delimited_equivalent[plain](text)
         combinations *= 4
-
-
-def run_tests[_discovery: Bool = True]() raises:
-    TestSuite.discover_tests[__functions_in_module()]().run()

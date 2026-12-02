@@ -1,4 +1,6 @@
-from std.testing import TestSuite, assert_equal, assert_false, assert_true
+comptime TEST_FUNCTIONS = __functions_in_module()
+
+from std.testing import assert_equal, assert_false, assert_true
 
 from moregex import Regex, count, count_spans, matches, search, search_span
 
@@ -93,7 +95,3 @@ def test_uri_or_email_alternation() raises:
     assert_true(search[uri_or_email]("contact alice@example.com"))
     assert_true(search[uri_or_email]("visit https://example.com/path"))
     assert_false(search[uri_or_email]("there is no address here"))
-
-
-def run_tests[_discovery: Bool = True]() raises:
-    TestSuite.discover_tests[__functions_in_module()]().run()

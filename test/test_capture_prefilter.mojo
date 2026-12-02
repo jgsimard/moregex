@@ -1,5 +1,7 @@
 """Required-literal rejection must preserve original capture semantics."""
-from std.testing import TestSuite, assert_equal, assert_true, assert_false
+comptime TEST_FUNCTIONS = __functions_in_module()
+
+from std.testing import assert_equal, assert_true, assert_false
 from moregex import Regex, count_captures, grep_captures, grep, search_span
 from moregex._required import (
     _required_literals,
@@ -22,6 +24,7 @@ comptime NOQA = Regex(
 )
 
 
+@inline(.never)
 def reference_captures[regex: Regex](text: StringSpan) -> Int:
     comptime guard not regex.uses_table else:
         return _large_count[regex, 2](text)
@@ -44,6 +47,7 @@ def reference_captures[regex: Regex](text: StringSpan) -> Int:
     return total
 
 
+@inline(.never)
 def check_captures[regex: Regex](text: String) raises:
     var expected = reference_captures[regex](text)
     assert_equal(count_captures[regex](text), expected)
@@ -154,6 +158,7 @@ def short_needles(values: List[String], folded: Bool) -> List[_RequiredNeedle]:
     return result^
 
 
+@inline(.never)
 def check_short_needles[values: List[String], folded: Bool = False]() raises:
     comptime needles = short_needles(values, folded)
     comptime eligible = _short_literal_set(needles)
@@ -196,6 +201,7 @@ def test_combined_short_literal_simd_tails_and_folding() raises:
     check_short_needles[long]()
 
 
+@inline(.never)
 def check_candidate_lines[regex: Regex](text: String) raises:
     var expected = 0
     var captures = 0
@@ -240,7 +246,3 @@ def test_candidate_line_selection_boundaries_and_captures() raises:
                 __list_literal__=None,
             ):
                 check_candidate_lines[regex](text)
-
-
-def run_tests[_discovery: Bool = True]() raises:
-    TestSuite.discover_tests[__functions_in_module()]().run()

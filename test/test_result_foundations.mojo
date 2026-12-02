@@ -1,6 +1,8 @@
 """Focused tests for shared executor result representations."""
 
-from std.testing import TestSuite, assert_equal, assert_false, assert_true
+comptime TEST_FUNCTIONS = __functions_in_module()
+
+from std.testing import assert_equal, assert_false, assert_true
 from std.utils import StaticTuple
 
 from moregex._result import (
@@ -26,7 +28,3 @@ def test_capture_payloads() raises:
     var participation = _CaptureParticipation(captures.match_span(), 1)
     assert_equal(participation.span.consumed(), 6)
     assert_equal(participation.groups, 1)
-
-
-def run_tests[_discovery: Bool = True]() raises:
-    TestSuite.discover_tests[__functions_in_module()]().run()

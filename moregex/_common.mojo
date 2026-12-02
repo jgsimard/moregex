@@ -20,7 +20,8 @@ from ._ast import (
 )
 from ._unicode_predicates import _unicode_boundary, _unicode_accepts, _scalar_at
 from std.memory import MaybeUninit
-from std.sys import size_of
+from std.sys import size_of, Endian
+from std.bit import byte_swap
 from std.utils._nicheable import UnsafeSingleNicheable
 
 from ._simd import (
@@ -67,18 +68,76 @@ struct _MatchResult(Copyable, UnsafeSingleNicheable):
         return memory.unsafe_bitcast[Int]()[] == 0
 
 
+def _literal_word(value: String, start: Int, size: Int) -> UInt64:
+    var word = UInt64(0)
+    for i in range(size):
+        word |= UInt64(value.as_bytes()[start + i]) << UInt64(8 * i)
+    return word
+
+
+@inline(.always)
+def _literal_chunk_equal[
+    size: Int, expected: UInt64
+](text: StringSpan, offset: Int) -> Bool:
+    comptime if size == 8:
+        var word = (
+            text.unsafe_ptr()
+            .unsafe_offset(offset)
+            .unsafe_bitcast[UInt64]()
+            .unsafe_load[alignment=1]()
+        )
+        comptime if Endian.native() == .big:
+            word = byte_swap(word)
+        return word == expected
+    elif size == 4:
+        var word = (
+            text.unsafe_ptr()
+            .unsafe_offset(offset)
+            .unsafe_bitcast[UInt32]()
+            .unsafe_load[alignment=1]()
+        )
+        comptime if Endian.native() == .big:
+            word = byte_swap(word)
+        return word == UInt32(expected)
+    elif size == 2:
+        var word = (
+            text.unsafe_ptr()
+            .unsafe_offset(offset)
+            .unsafe_bitcast[UInt16]()
+            .unsafe_load[alignment=1]()
+        )
+        comptime if Endian.native() == .big:
+            word = byte_swap(word)
+        return word == UInt16(expected)
+    else:
+        return text.as_bytes()[offset] == UInt8(expected)
+
+
 @inline(.always)
 def _match_literal[
     value: String
 ](text: StringSpan, start: Int) -> Optional[_MatchResult]:
     if start + value.byte_length() > text.byte_length():
         return None
-    var text_bytes = text.as_bytes()
-    comptime for i in range(value.byte_length()):
-        comptime expected = value.as_bytes()[i]
-        if text_bytes[start + i] != expected:
+    comptime length = value.byte_length()
+    comptime for offset in range(0, length - length % 8, 8):
+        comptime expected = _literal_word(value, offset, 8)
+        if not _literal_chunk_equal[8, expected](text, start + offset):
             return None
-    return _MatchResult(value.byte_length())
+    comptime base = length - length % 8
+    comptime if length % 8 >= 4:
+        comptime expected = _literal_word(value, base, 4)
+        if not _literal_chunk_equal[4, expected](text, start + base):
+            return None
+    comptime offset2 = base + (4 if length % 8 >= 4 else 0)
+    comptime if length % 4 >= 2:
+        comptime expected = _literal_word(value, offset2, 2)
+        if not _literal_chunk_equal[2, expected](text, start + offset2):
+            return None
+    comptime if length % 2:
+        if text.as_bytes()[start + length - 1] != value.as_bytes()[length - 1]:
+            return None
+    return _MatchResult(length)
 
 
 @inline(.always)

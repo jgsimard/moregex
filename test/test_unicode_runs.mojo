@@ -1,6 +1,8 @@
 """Unicode run counting agrees with the general ordered table matcher."""
 
-from std.testing import TestSuite, assert_equal, assert_false, assert_true
+comptime TEST_FUNCTIONS = __functions_in_module()
+
+from std.testing import assert_equal, assert_false, assert_true
 from moregex._simd import CLASS_SIMD_WIDTH
 from moregex import Regex, count, count_span, count_spans
 from moregex._execute import _count_impl, _count_planned
@@ -17,6 +19,7 @@ from moregex._unicode_properties import (
 )
 
 
+@inline(.never)
 def check_property_lookup[
     intervals: StaticString, bit: Int, positive: Int, negative: Int
 ]() raises:
@@ -52,6 +55,7 @@ def test_paged_properties_exhaustive() raises:
     assert_true(_unicode_accepts(13, 0x110000))
 
 
+@inline(.never)
 def check_run[regex: Regex](text: StringSpan) raises:
     var expected = _large_count[regex, 0](text)
     var expected_bytes = _large_count[regex, 1](text)
@@ -163,6 +167,7 @@ def test_borrowed_span_edges_and_planner_rejections() raises:
         assert_false(planned)
 
 
+@inline(.never)
 def check_count_members[regex: Regex](text: StringSpan) raises:
     assert_equal(count_span[regex](text), _large_count[regex, 0](text))
 
@@ -208,7 +213,3 @@ def test_mixed_blocks_scalar_fallback_and_all_alignments() raises:
                 "9" * CLASS_SIMD_WIDTH + "é" * 9 + "Я" * (CLASS_SIMD_WIDTH + 1)
             )
             check_count_members[regex](text)
-
-
-def run_tests[_discovery: Bool = True]() raises:
-    TestSuite.discover_tests[__functions_in_module()]().run()

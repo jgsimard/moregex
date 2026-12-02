@@ -168,7 +168,7 @@ from ._utf8_runs import (
 )
 
 
-@inline(.always)
+@inline(.never)
 def _search_planned[regex: Regex](text: StringSpan) -> Bool:
     comptime guard not regex.uses_table else:
         return Bool(_large_find[regex](text, 0))
@@ -277,7 +277,7 @@ def _search_planned[regex: Regex](text: StringSpan) -> Bool:
     return _scan_generic[regex, False, True](text) > 0
 
 
-@inline(.always)
+@inline(.never)
 def _search_span_impl[regex: Regex](text: StringSpan) -> Bool:
     comptime guard not regex.uses_table else:
         return _search_planned[regex](text)
@@ -341,7 +341,7 @@ def _count_nfa[regex: Regex, sum_spans: Bool](text: StringSpan) -> Int:
     return total
 
 
-@inline(.always)
+@inline(.never)
 def _count_planned[regex: Regex, sum_spans: Bool](text: StringSpan) -> Int:
     comptime unicode_run = _unicode_run_plan(regex.nodes, regex.root)
     comptime guard not unicode_run else:
@@ -625,7 +625,7 @@ def _count_literal_root[regex: Regex, sum_spans: Bool](text: StringSpan) -> Int:
     return total
 
 
-@inline(.always)
+@inline(.never)
 def _count_impl[regex: Regex, sum_spans: Bool](text: StringSpan) -> Int:
     """Compute a match count or matched-byte checksum."""
     comptime finite = _finite_prefix_plan(regex)

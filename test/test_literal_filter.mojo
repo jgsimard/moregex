@@ -1,6 +1,8 @@
 """Shared literal filtering must preserve the original ordered verifier."""
 
-from std.testing import TestSuite, assert_equal, assert_true
+comptime TEST_FUNCTIONS = __functions_in_module()
+
+from std.testing import assert_equal, assert_true
 from moregex import Regex, RegexSet
 from moregex._set import _analyze_set, _set_build, _set_table, _SetAnalysis
 from moregex._literal_filter_plan import (
@@ -34,6 +36,7 @@ def filter_plan(analysis: _SetAnalysis) -> _LiteralFilterPlan:
     return plan^
 
 
+@inline(.never)
 def check_filter[
     patterns: List[String], unicode: Bool = False, all_starts: Bool = True
 ](text: String) raises:
@@ -442,7 +445,3 @@ def test_wide_filter_fields_at_compile_time_and_runtime() raises:
     comptime correct = wide_filter_fields_match_byte_layout()
     assert_true(correct)
     assert_true(wide_filter_fields_match_byte_layout())
-
-
-def run_tests[_discovery: Bool = True]() raises:
-    TestSuite.discover_tests[__functions_in_module()]().run()

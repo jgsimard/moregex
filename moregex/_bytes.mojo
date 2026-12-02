@@ -25,7 +25,7 @@ from ._capture_names import _encode_capture_names
 from std.utils import StaticTuple
 from ._capture_analysis import _constant_capture_count
 from ._execute import _count_impl
-from ._ascii_dfa import _ascii_dfa, _ascii_dfa_count
+from ._ascii_dfa import _AsciiDfa, _ascii_dfa, _ascii_dfa_count
 from ._ast import CharClassNode
 from ._analysis import _is_anchored_prefix_delimited_line
 from ._line_kernels import _count_anchored_prefix_delimited_lines
@@ -209,10 +209,10 @@ def _grep_regex_bytes[
             ](text)
             * fixed
         )
-    comptime fast = _ascii_dfa(
-        regex
-    ) if captures and fixed >= 0 and not filtered and regex.uses_table else None
     var program = _table_program[regex, captures and fixed < 0]()
+    var fast = Optional[_AsciiDfa]()
+    comptime if captures and fixed >= 0 and not filtered and regex.uses_table:
+        fast = _ascii_dfa[regex]()
     var work = _TableWorkspace(program.state_count, 0)
     var start = 0
     var total = 0
@@ -228,8 +228,8 @@ def _grep_regex_bytes[
         var line = text[byte=start:end]
         comptime if captures:
             comptime if fixed >= 0:
-                comptime if fast:
-                    var result = _ascii_dfa_count[fast.unsafe_value()](line)
+                if fast:
+                    var result = _ascii_dfa_count(fast.unsafe_value(), line)
                     if result:
                         total += result.unsafe_value() * fixed
                         start = newline + 1

@@ -18,7 +18,7 @@ def replace_all[pattern: String](text: String, replacement: String) -> String:
     return result
 
 
-@no_inline
+@inline(.never)
 def execute_regex_redux(text: String) raises -> Int:
     var initial = text.byte_length()
     var sequence = replace_all[">[^\\n]*\\n|\\n"](text, "")

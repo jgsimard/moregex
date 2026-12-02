@@ -27,7 +27,7 @@ def _prefix_byte_masks(
     match node:
         case .Literal(ref literal):
             for offset in range(min(limit, literal.value.byte_length())):
-                var masks = StaticTuple[UInt64, 4](0)
+                var masks = StaticTuple[UInt64, 4](fill=0)
                 var value = Int(literal.value.as_bytes()[offset])
                 masks[value // 64] |= UInt64(1) << UInt64(value % 64)
                 result.append(masks)
@@ -76,7 +76,7 @@ def _prefix_byte_masks(
                     if child_width <= 0 or child_width != len(child):
                         break
         case .CharClass(ref kind):
-            var masks = StaticTuple[UInt64, 4](0)
+            var masks = StaticTuple[UInt64, 4](fill=0)
             for value in range(256):
                 var accepts = _runtime_class_accepts(kind.kind, value)
                 if kind.kind >= 10:

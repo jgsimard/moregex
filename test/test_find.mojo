@@ -1,6 +1,8 @@
 """Match spans, numbered captures, and non-overlapping iteration."""
 
-from std.testing import TestSuite, assert_equal, assert_false, assert_true
+comptime TEST_FUNCTIONS = __functions_in_module()
+
+from std.testing import assert_equal, assert_false, assert_true
 
 from moregex import (
     Regex,
@@ -267,7 +269,3 @@ def test_generic_grep_line_boundaries() raises:
     assert_equal(grep[empty_line]("\n"), 1)
     assert_equal(grep[empty_line](""), 0)
     assert_equal(grep_captures[captured_cat](""), 0)
-
-
-def run_tests[_discovery: Bool = True]() raises:
-    TestSuite.discover_tests[__functions_in_module()]().run()

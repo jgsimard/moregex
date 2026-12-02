@@ -379,7 +379,7 @@ def _table_accepts(
     )
 
 
-@no_inline
+@inline(.never)
 def _table_closure[
     mode: Int
 ](
@@ -468,7 +468,7 @@ def _filter_word(
     )
 
 
-@no_inline
+@inline(.never)
 def _table_find[
     mode: Int, filtered: Bool = False
 ](
@@ -609,7 +609,7 @@ def _table_find[
         position += 1
 
 
-@no_inline
+@inline(.never)
 def _table_count[
     mode: Int, filtered: Bool = False
 ](

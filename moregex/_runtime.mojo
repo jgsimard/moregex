@@ -93,7 +93,7 @@ def _match_node_runtime(
             return _match_node_runtime(nodes, capture.child, text, start)
 
 
-@no_inline
+@inline(.never)
 def matches_runtime(regex: Regex, text: String) -> Bool:
     """Reference AST interpreter used to quantify specialization overhead."""
     var result = _match_node_runtime(regex.nodes, regex.root, text, 0)

@@ -1,6 +1,8 @@
 """Collect module failures using the TestRunner pattern from bajo."""
 
 from std.sys import is_defined
+from std.testing import TestSuite
+from std.reflection import SourceLocation
 
 # Module entry points use an unused compile-time parameter so that
 # __functions_in_module() excludes the entry point from its own discovery.
@@ -31,6 +33,16 @@ struct TestRunner(
         except error:
             self.failures += 1
             print("FAIL:", name, error)
+
+    def run_functions[functions: Tuple](mut self, name: StaticString):
+        """Discover exported module functions and retain their report path."""
+
+        def run_discovered() raises {imm}:
+            TestSuite.discover_tests[functions](
+                location=SourceLocation(1, 1, name)
+            ).run()
+
+        self.run(String(name), run_discovered)
 
     def finish(deinit self) raises:
         print("\nRan", self.modules, "test modules;", self.failures, "failed.")

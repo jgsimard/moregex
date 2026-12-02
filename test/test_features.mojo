@@ -1,5 +1,7 @@
 """Rebar feature coverage: Unicode syntax, class algebra, flags and byte input."""
-from std.testing import TestSuite, assert_equal, assert_true, assert_false
+comptime TEST_FUNCTIONS = __functions_in_module()
+
+from std.testing import assert_equal, assert_true, assert_false
 from moregex import (
     Regex,
     RegexSet,
@@ -172,7 +174,3 @@ def test_invalid_feature_syntax_is_rejected() raises:
         except:
             rejected = True
         assert_true(rejected, pattern)
-
-
-def run_tests[_discovery: Bool = True]() raises:
-    TestSuite.discover_tests[__functions_in_module()]().run()

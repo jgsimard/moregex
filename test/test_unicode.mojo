@@ -1,6 +1,8 @@
 """Unicode 16 simple folding and Unicode scalar character classes."""
 
-from std.testing import TestSuite, assert_equal, assert_false, assert_true
+comptime TEST_FUNCTIONS = __functions_in_module()
+
+from std.testing import assert_equal, assert_false, assert_true
 
 from moregex import (
     Regex,
@@ -25,8 +27,47 @@ from moregex._utf8_runs import _utf8_byte_class_width
 from moregex._ast_matcher import _match_node
 from moregex._scan import _scan_generic
 from moregex._simd import CLASS_SIMD_WIDTH
+from moregex._ast import CharClassNode
 
 
+@inline(.never)
+def check_negated_shorthand[
+    pattern: StaticString, complement: StaticString
+]() raises:
+    comptime actual = Regex(pattern, unicode=True)
+    comptime expected = Regex(complement, unicode=True)
+    # Retain the scalar predicate rather than expanding thousands of nodes.
+    comptime node_count = len(actual.nodes)
+    comptime actual_kind = actual.nodes[actual.root][CharClassNode].kind
+    comptime expected_kind = expected.nodes[expected.root][CharClassNode].kind
+    assert_equal(node_count, 1)
+    assert_equal(actual_kind, expected_kind)
+    var samples: List[String] = [
+        "",
+        "abc_19",
+        "猫KſΣ١２𑃰",
+        "́‿‌",
+        "😀!",
+        " \t\n\u00A0\u2007",
+        "a😀猫!١\n",
+    ]
+    for text in samples:
+        assert_equal(count[actual](text), count[expected](text))
+        assert_equal(count_spans[actual](text), count_spans[expected](text))
+        assert_equal(matches[actual](text), matches[expected](text))
+
+
+def test_negated_unicode_shorthands_remain_compact() raises:
+    check_negated_shorthand["[^\\w]", "\\W"]()
+    check_negated_shorthand["[^\\W]", "\\w"]()
+    check_negated_shorthand["[^\\d]", "\\D"]()
+    check_negated_shorthand["[^\\D]", "\\d"]()
+    check_negated_shorthand["[^\\s]", "\\S"]()
+    check_negated_shorthand["[^\\S]", "\\s"]()
+    assert_equal(count[Regex("(?i)[^\\W]+", unicode=True)]("猫Kſ!Σ١"), 2)
+
+
+@inline(.never)
 def check_prefix_scan[regex: Regex](text: String) raises:
     # Independent scalar candidate enumeration catches prefilter false
     # negatives as well as overlapping-match and byte-span mistakes.
@@ -293,7 +334,3 @@ def test_unicode_shorthands_properties_and_boundaries() raises:
     for offset in range(1, 4):
         assert_false(_unicode_boundary("😀", offset, False))
         assert_false(_unicode_boundary("😀", offset, True))
-
-
-def run_tests[_discovery: Bool = True]() raises:
-    TestSuite.discover_tests[__functions_in_module()]().run()

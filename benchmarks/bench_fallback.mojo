@@ -6,17 +6,17 @@ from moregex import Regex, count, matches, search
 from moregex._plan import _COUNT_GENERIC, _SEARCH_GENERIC, _execution_plan
 
 
-@no_inline
+@inline(.never)
 def public_search[regex: Regex](text: String) -> Int:
     return Int(search[regex](text))
 
 
-@no_inline
+@inline(.never)
 def public_count[regex: Regex](text: String) -> Int:
     return count[regex](text)
 
 
-@no_inline
+@inline(.never)
 def full[regex: Regex](text: String) -> Int:
     return Int(matches[regex](text))
 

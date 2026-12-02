@@ -14,7 +14,7 @@ version = "0.1.1"
 backend = { name = "pixi-build-rattler-build", version = ">=0.3.13" }
 
 [dependencies]
-mojo = ">=1.3.0.dev2026113005,<2"
+mojo = ">=1.3.0.dev2026120205,<2"
 python = ">=3.15.2,<3.16"
 
 [feature.dev.tasks]

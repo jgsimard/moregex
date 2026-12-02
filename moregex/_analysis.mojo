@@ -1,4 +1,8 @@
-"""Compile-time regex shape analysis."""
+"""Regex shape analysis evaluated as data during compilation.
+
+Parameterized entry points retain static dispatch for runtime kernels. Their
+ordinary analysis functions avoid specializing an analyzer body for each AST.
+"""
 
 from ._ast import (
     ASSERT_INPUT_END,
@@ -22,7 +26,7 @@ from ._ast import (
     ZeroWidthNode,
 )
 from std.bit import pop_count
-from ._byte_predicates import _build_bracket_masks
+from ._byte_predicates import _build_bracket_masks, _runtime_bracket_accepts
 from ._common import _runtime_class_accepts
 from std.algorithm.functional import vectorize
 from std.math import iota
@@ -58,40 +62,42 @@ struct _AnchoredLazyLiteralPlan(TrivialRegisterPassable):
     var suffix_item: Int
 
 
-def _anchored_lazy_literal_plan[
+def _analyze_anchored_lazy_literal_plan(
     nodes: List[RegexNode], node_index: Int
-]() -> Optional[_AnchoredLazyLiteralPlan]:
+) -> Optional[_AnchoredLazyLiteralPlan]:
     """Recognize `^class*LITERAL.*?LITERAL...` on bounded line spans."""
-    comptime node = nodes[node_index]
-    comptime guard node.isa[SequenceNode]() else:
+    var node = nodes[node_index]
+    if not (node.isa[SequenceNode]()):
         return None
-    comptime sequence = node[SequenceNode]
-    comptime guard sequence.count >= 5 else:
+    var sequence = node[SequenceNode]
+    if not (sequence.count >= 5):
         return None
-    comptime prefix_node = nodes[sequence.items[1]]
-    comptime prefix_literal_node = nodes[sequence.items[2]]
-    comptime lazy_node = nodes[sequence.items[3]]
-    comptime search_literal_node = nodes[sequence.items[4]]
-    comptime guard (
-        _is_start_assertion_node[nodes, sequence.items[0]]()
-        and prefix_node.isa[RepeatNode]()
-        and prefix_literal_node.isa[LiteralNode]()
-        and lazy_node.isa[RepeatNode]()
-        and search_literal_node.isa[LiteralNode]()
-    ) else:
+    var prefix_node = nodes[sequence.items[1]]
+    var prefix_literal_node = nodes[sequence.items[2]]
+    var lazy_node = nodes[sequence.items[3]]
+    var search_literal_node = nodes[sequence.items[4]]
+    if not (
+        (
+            _analyze_is_start_assertion_node(nodes, sequence.items[0])
+            and prefix_node.isa[RepeatNode]()
+            and prefix_literal_node.isa[LiteralNode]()
+            and lazy_node.isa[RepeatNode]()
+            and search_literal_node.isa[LiteralNode]()
+        )
+    ):
         return None
-    comptime prefix = prefix_node[RepeatNode]
-    comptime prefix_literal = prefix_literal_node[LiteralNode]
-    comptime lazy = lazy_node[RepeatNode]
-    comptime lazy_child = nodes[lazy.child]
-    comptime search_literal = search_literal_node[LiteralNode]
-    comptime if (
+    var prefix = prefix_node[RepeatNode]
+    var prefix_literal = prefix_literal_node[LiteralNode]
+    var lazy = lazy_node[RepeatNode]
+    var lazy_child = nodes[lazy.child]
+    var search_literal = search_literal_node[LiteralNode]
+    if (
         prefix.minimum == 0
         and prefix.maximum == -1
-        and _is_one_byte_class_node[nodes, prefix.child]()
+        and _analyze_is_one_byte_class_node(nodes, prefix.child)
         and prefix_literal.value.byte_length() > 0
-        and not _node_start_accepts[nodes, prefix.child](
-            Int(prefix_literal.value.as_bytes()[0])
+        and not _analyze_node_start_accepts(
+            nodes, prefix.child, Int(prefix_literal.value.as_bytes()[0])
         )
         and lazy.minimum == 0
         and lazy.maximum == -1
@@ -112,36 +118,44 @@ def _anchored_lazy_literal_plan[
     return None
 
 
-def _line_prefix_run_literal_plan[
+def _anchored_lazy_literal_plan[
     nodes: List[RegexNode], node_index: Int
-]() -> Optional[_LinePrefixRunLiteralPlan]:
+]() -> Optional[_AnchoredLazyLiteralPlan]:
+    return comptime (_analyze_anchored_lazy_literal_plan(nodes, node_index))
+
+
+def _analyze_line_prefix_run_literal_plan(
+    nodes: List[RegexNode], node_index: Int
+) -> Optional[_LinePrefixRunLiteralPlan]:
     """Recognize `^class*LITERAL.*` for line-oriented execution."""
-    comptime node = nodes[node_index]
-    comptime guard node.isa[SequenceNode]() else:
+    var node = nodes[node_index]
+    if not (node.isa[SequenceNode]()):
         return None
-    comptime sequence = node[SequenceNode]
-    comptime guard sequence.count == 4 else:
+    var sequence = node[SequenceNode]
+    if not (sequence.count == 4):
         return None
-    comptime prefix_node = nodes[sequence.items[1]]
-    comptime literal_node = nodes[sequence.items[2]]
-    comptime tail_node = nodes[sequence.items[3]]
-    comptime guard (
-        _is_start_assertion_node[nodes, sequence.items[0]]()
-        and prefix_node.isa[RepeatNode]()
-        and literal_node.isa[LiteralNode]()
-        and tail_node.isa[RepeatNode]()
-    ) else:
+    var prefix_node = nodes[sequence.items[1]]
+    var literal_node = nodes[sequence.items[2]]
+    var tail_node = nodes[sequence.items[3]]
+    if not (
+        (
+            _analyze_is_start_assertion_node(nodes, sequence.items[0])
+            and prefix_node.isa[RepeatNode]()
+            and literal_node.isa[LiteralNode]()
+            and tail_node.isa[RepeatNode]()
+        )
+    ):
         return None
-    comptime prefix = prefix_node[RepeatNode]
-    comptime literal = literal_node[LiteralNode]
-    comptime tail = tail_node[RepeatNode]
-    comptime tail_child = nodes[tail.child]
-    comptime if (
+    var prefix = prefix_node[RepeatNode]
+    var literal = literal_node[LiteralNode]
+    var tail = tail_node[RepeatNode]
+    var tail_child = nodes[tail.child]
+    if (
         prefix.minimum == 0
         and prefix.maximum == -1
         and literal.value.byte_length() > 0
-        and not _node_start_accepts[nodes, prefix.child](
-            Int(literal.value.as_bytes()[0])
+        and not _analyze_node_start_accepts(
+            nodes, prefix.child, Int(literal.value.as_bytes()[0])
         )
         and tail.minimum == 0
         and tail.maximum == -1
@@ -155,15 +169,46 @@ def _line_prefix_run_literal_plan[
     return None
 
 
+def _line_prefix_run_literal_plan[
+    nodes: List[RegexNode], node_index: Int
+]() -> Optional[_LinePrefixRunLiteralPlan]:
+    return comptime (_analyze_line_prefix_run_literal_plan(nodes, node_index))
+
+
+def _analyze_all_literal_options(
+    nodes: List[RegexNode], alternation: OrNode, minimum: Int = 0
+) -> Bool:
+    """Return at compile time whether every alternative is one literal."""
+    for i in range(alternation.count):
+        var option = nodes[alternation.options[i]]
+        if not (option.isa[LiteralNode]()):
+            return False
+        if option[LiteralNode].value.byte_length() < minimum:
+            return False
+    return True
+
+
 def _all_literal_options[
     nodes: List[RegexNode], alternation: OrNode, minimum: Int = 0
 ]() -> Bool:
-    """Return at compile time whether every alternative is one literal."""
-    comptime for i in range(alternation.count):
-        comptime option = nodes[alternation.options[i]]
-        comptime guard option.isa[LiteralNode]() else:
-            return False
-        comptime if option[LiteralNode].value.byte_length() < minimum:
+    return comptime (_analyze_all_literal_options(nodes, alternation, minimum))
+
+
+def _analyze_literal_alternation_same_first_byte(
+    nodes: List[RegexNode], alternation: OrNode
+) -> Bool:
+    if alternation.count == 0:
+        return False
+    var first_literal = nodes[alternation.options[0]][LiteralNode]
+    if first_literal.value.byte_length() == 0:
+        return False
+    var first = first_literal.value.as_bytes()[0]
+    for i in range(1, alternation.count):
+        var literal = nodes[alternation.options[i]][LiteralNode]
+        if (
+            literal.value.byte_length() == 0
+            or literal.value.as_bytes()[0] != first
+        ):
             return False
     return True
 
@@ -171,20 +216,9 @@ def _all_literal_options[
 def _literal_alternation_same_first_byte[
     nodes: List[RegexNode], alternation: OrNode
 ]() -> Bool:
-    comptime if alternation.count == 0:
-        return False
-    comptime first_literal = nodes[alternation.options[0]][LiteralNode]
-    comptime if first_literal.value.byte_length() == 0:
-        return False
-    comptime first = first_literal.value.as_bytes()[0]
-    comptime for i in range(1, alternation.count):
-        comptime literal = nodes[alternation.options[i]][LiteralNode]
-        comptime if (
-            literal.value.byte_length() == 0
-            or literal.value.as_bytes()[0] != first
-        ):
-            return False
-    return True
+    return comptime (
+        _analyze_literal_alternation_same_first_byte(nodes, alternation)
+    )
 
 
 @inline(.always)
@@ -232,9 +266,15 @@ def _required_literal(nodes: List[RegexNode], node_index: Int) -> Int:
             return -1
 
 
-def _required_literal_index[nodes: List[RegexNode], node_index: Int]() -> Int:
+def _analyze_required_literal_index(
+    nodes: List[RegexNode], node_index: Int
+) -> Int:
     """Return a longest literal required by every match, or `-1`."""
-    return comptime (_required_literal(nodes, node_index))
+    return _required_literal(nodes, node_index)
+
+
+def _required_literal_index[nodes: List[RegexNode], node_index: Int]() -> Int:
+    return comptime (_analyze_required_literal_index(nodes, node_index))
 
 
 def _byte_node_coverage(nodes: List[RegexNode], node_index: Int) -> Int:
@@ -266,9 +306,15 @@ def _byte_node_coverage(nodes: List[RegexNode], node_index: Int) -> Int:
             return 257
 
 
-def _one_byte_node_coverage[nodes: List[RegexNode], node_index: Int]() -> Int:
+def _analyze_one_byte_node_coverage(
+    nodes: List[RegexNode], node_index: Int
+) -> Int:
     """Count accepted byte values, or return 257 for a non-byte node."""
-    return comptime (_byte_node_coverage(nodes, node_index))
+    return _byte_node_coverage(nodes, node_index)
+
+
+def _one_byte_node_coverage[nodes: List[RegexNode], node_index: Int]() -> Int:
+    return comptime (_analyze_one_byte_node_coverage(nodes, node_index))
 
 
 def _required_byte_node(nodes: List[RegexNode], node_index: Int) -> Int:
@@ -302,11 +348,17 @@ def _required_byte_node(nodes: List[RegexNode], node_index: Int) -> Int:
             return -1
 
 
+def _analyze_required_one_byte_node_index(
+    nodes: List[RegexNode], node_index: Int
+) -> Int:
+    """Return the most selective byte class required by every match."""
+    return _required_byte_node(nodes, node_index)
+
+
 def _required_one_byte_node_index[
     nodes: List[RegexNode], node_index: Int
 ]() -> Int:
-    """Return the most selective byte class required by every match."""
-    return comptime (_required_byte_node(nodes, node_index))
+    return comptime (_analyze_required_one_byte_node_index(nodes, node_index))
 
 
 @inline(.always)
@@ -320,6 +372,19 @@ def _sequence_start_accepts[
         return True
     comptime if _minimum_node_width[nodes, child]() == 0:
         return _sequence_start_accepts[nodes, sequence, item + 1](value)
+    return False
+
+
+def _analyze_sequence_start_accepts(
+    nodes: List[RegexNode], sequence: SequenceNode, item: Int, value: Int
+) -> Bool:
+    if not (item != sequence.count):
+        return False
+    var child = sequence.items[item]
+    if _analyze_node_start_accepts(nodes, child, value):
+        return True
+    if _semantic_minimum_width(nodes, child) == 0:
+        return _analyze_sequence_start_accepts(nodes, sequence, item + 1, value)
     return False
 
 
@@ -353,6 +418,39 @@ def _node_start_accepts[
             return _sequence_start_accepts[nodes, sequence, 0](value)
         case .Capture(capture):
             return _node_start_accepts[nodes, capture.child](value)
+
+
+def _analyze_node_start_accepts(
+    nodes: List[RegexNode], node_index: Int, value: Int
+) -> Bool:
+    """Return whether `value` can begin a non-empty match of a node."""
+    var node = nodes[node_index]
+    match node:
+        case .Empty(_) | .ZeroWidth(_):
+            return False
+        case .Literal(literal):
+            if literal.value.byte_length() == 0:
+                return False
+            return value == Int(literal.value.as_bytes()[0])
+        case .CharClass(char_class):
+            return _analyze_accepts_class(char_class.kind, value)
+        case .BracketClass(bracket):
+            return _runtime_bracket_accepts(bracket, value)
+        case .Or(alternation):
+            for i in range(alternation.count):
+                if _analyze_node_start_accepts(
+                    nodes, alternation.options[i], value
+                ):
+                    return True
+            return False
+        case .Repeat(repeat):
+            if repeat.maximum == 0:
+                return False
+            return _analyze_node_start_accepts(nodes, repeat.child, value)
+        case .Sequence(sequence):
+            return _analyze_sequence_start_accepts(nodes, sequence, 0, value)
+        case .Capture(capture):
+            return _analyze_node_start_accepts(nodes, capture.child, value)
 
 
 @inline(.always)
@@ -445,11 +543,17 @@ def _selective_start(nodes: List[RegexNode], node_index: Int) -> Bool:
             return False
 
 
+def _analyze_start_filter_is_selective(
+    nodes: List[RegexNode], node_index: Int
+) -> Bool:
+    """Conservatively select roots worth SIMD filtering before matching."""
+    return _selective_start(nodes, node_index)
+
+
 def _start_filter_is_selective[
     nodes: List[RegexNode], node_index: Int
 ]() -> Bool:
-    """Conservatively select roots worth SIMD filtering before matching."""
-    return comptime (_selective_start(nodes, node_index))
+    return comptime (_analyze_start_filter_is_selective(nodes, node_index))
 
 
 def _generic_backtracking_risk(nodes: List[RegexNode], node_index: Int) -> Bool:
@@ -482,27 +586,37 @@ def _generic_backtracking_risk(nodes: List[RegexNode], node_index: Int) -> Bool:
             return False
 
 
+def _analyze_has_generic_backtracking_risk(
+    nodes: List[RegexNode], node_index: Int
+) -> Bool:
+    """Identify fallback shapes that can retry a variable repeat per start."""
+    return _generic_backtracking_risk(nodes, node_index)
+
+
 def _has_generic_backtracking_risk[
     nodes: List[RegexNode], node_index: Int
 ]() -> Bool:
-    """Identify fallback shapes that can retry a variable repeat per start."""
-    return comptime (_generic_backtracking_risk(nodes, node_index))
+    return comptime (_analyze_has_generic_backtracking_risk(nodes, node_index))
 
 
-def _is_ascii_fold_pair[node: BracketClassNode]() -> Bool:
+def _analyze_is_ascii_fold_pair(node: BracketClassNode) -> Bool:
     """Return whether a bracket is exactly one ASCII letter in both cases."""
-    comptime if node.negated or node.count != 2:
+    if node.negated or node.count != 2:
         return False
-    comptime if node.lows[0] != node.highs[0] or node.lows[1] != node.highs[1]:
+    if node.lows[0] != node.highs[0] or node.lows[1] != node.highs[1]:
         return False
     return (
         node.lows[0] + 32 == node.lows[1] or node.lows[1] + 32 == node.lows[0]
     )
 
 
-def _is_ascii_letters[node: BracketClassNode]() -> Bool:
+def _is_ascii_fold_pair[node: BracketClassNode]() -> Bool:
+    return comptime (_analyze_is_ascii_fold_pair(node))
+
+
+def _analyze_is_ascii_letters(node: BracketClassNode) -> Bool:
     """Return whether a bracket is exactly `[A-Za-z]`."""
-    comptime if node.negated or node.count != 2:
+    if node.negated or node.count != 2:
         return False
     return (
         node.lows[0] == ord("A")
@@ -517,110 +631,142 @@ def _is_ascii_letters[node: BracketClassNode]() -> Bool:
     )
 
 
-def _is_ascii_fold_pair_node[nodes: List[RegexNode], node_index: Int]() -> Bool:
-    comptime node = nodes[node_index]
-    comptime if node.isa[BracketClassNode]():
-        return _is_ascii_fold_pair[node[BracketClassNode]]()
+def _is_ascii_letters[node: BracketClassNode]() -> Bool:
+    return comptime (_analyze_is_ascii_letters(node))
+
+
+def _analyze_is_ascii_fold_pair_node(
+    nodes: List[RegexNode], node_index: Int
+) -> Bool:
+    var node = nodes[node_index]
+    if node.isa[BracketClassNode]():
+        return _analyze_is_ascii_fold_pair(node[BracketClassNode])
     return False
 
 
-def _all_casefold_prefixed_sequence_options[
+def _is_ascii_fold_pair_node[nodes: List[RegexNode], node_index: Int]() -> Bool:
+    return comptime (_analyze_is_ascii_fold_pair_node(nodes, node_index))
+
+
+def _analyze_all_casefold_prefixed_sequence_options(
     nodes: List[RegexNode], alternation: OrNode
-]() -> Bool:
-    comptime for i in range(alternation.count):
-        comptime node = nodes[alternation.options[i]]
-        comptime guard node.isa[SequenceNode]() else:
+) -> Bool:
+    for i in range(alternation.count):
+        var node = nodes[alternation.options[i]]
+        if not (node.isa[SequenceNode]()):
             return False
-        comptime sequence = node[SequenceNode]
-        comptime if sequence.count < 3:
+        var sequence = node[SequenceNode]
+        if sequence.count < 3:
             return False
         elif (
-            not _is_ascii_fold_pair_node[nodes, sequence.items[0]]()
-            or not _is_ascii_fold_pair_node[nodes, sequence.items[1]]()
-            or not _is_ascii_fold_pair_node[nodes, sequence.items[2]]()
+            not _analyze_is_ascii_fold_pair_node(nodes, sequence.items[0])
+            or not _analyze_is_ascii_fold_pair_node(nodes, sequence.items[1])
+            or not _analyze_is_ascii_fold_pair_node(nodes, sequence.items[2])
         ):
             return False
     return alternation.count > 0
 
 
+def _all_casefold_prefixed_sequence_options[
+    nodes: List[RegexNode], alternation: OrNode
+]() -> Bool:
+    return comptime (
+        _analyze_all_casefold_prefixed_sequence_options(nodes, alternation)
+    )
+
+
+def _analyze_sequence_prefix_literal_index(
+    nodes: List[RegexNode], node_index: Int
+) -> Int:
+    """Return a non-empty literal prefix node, or -1 when none exists."""
+    var node = nodes[node_index]
+    if not (node.isa[SequenceNode]()):
+        return -1
+    var sequence = node[SequenceNode]
+    if not (sequence.count > 0):
+        return -1
+    var prefix_index = sequence.items[0]
+    var prefix = nodes[prefix_index]
+    if not (prefix.isa[LiteralNode]()):
+        return -1
+    if prefix[LiteralNode].value.byte_length() > 0:
+        return prefix_index
+    return -1
+
+
 def _sequence_prefix_literal_index[
     nodes: List[RegexNode], node_index: Int
 ]() -> Int:
-    """Return a non-empty literal prefix node, or -1 when none exists."""
-    comptime node = nodes[node_index]
-    comptime guard node.isa[SequenceNode]() else:
-        return -1
-    comptime sequence = node[SequenceNode]
-    comptime guard sequence.count > 0 else:
-        return -1
-    comptime prefix_index = sequence.items[0]
-    comptime prefix = nodes[prefix_index]
-    comptime guard prefix.isa[LiteralNode]() else:
-        return -1
-    comptime if prefix[LiteralNode].value.byte_length() > 0:
-        return prefix_index
-    return -1
+    return comptime (_analyze_sequence_prefix_literal_index(nodes, node_index))
+
+
+def _analyze_all_prefixed_sequence_options(
+    nodes: List[RegexNode], alternation: OrNode, minimum: Int = 1
+) -> Bool:
+    for i in range(alternation.count):
+        var prefix_index = _analyze_sequence_prefix_literal_index(
+            nodes, alternation.options[i]
+        )
+        if not (prefix_index >= 0):
+            return False
+        var prefix = nodes[prefix_index][LiteralNode]
+        if prefix.value.byte_length() < minimum:
+            return False
+    return alternation.count > 0
 
 
 def _all_prefixed_sequence_options[
     nodes: List[RegexNode], alternation: OrNode, minimum: Int = 1
 ]() -> Bool:
-    comptime for i in range(alternation.count):
-        comptime prefix_index = _sequence_prefix_literal_index[
-            nodes, alternation.options[i]
-        ]()
-        comptime guard prefix_index >= 0 else:
-            return False
-        comptime prefix = nodes[prefix_index][LiteralNode]
-        comptime if prefix.value.byte_length() < minimum:
-            return False
-    return alternation.count > 0
+    return comptime (
+        _analyze_all_prefixed_sequence_options(nodes, alternation, minimum)
+    )
 
 
-def _is_bounded_line_gap_option[
+def _analyze_is_bounded_line_gap_option(
     nodes: List[RegexNode], node_index: Int
-]() -> Bool:
+) -> Bool:
     """Recognize `literal(?:\\s*.+\\s*){0,n}literal`."""
-    comptime node = nodes[node_index]
-    comptime guard node.isa[SequenceNode]() else:
+    var node = nodes[node_index]
+    if not (node.isa[SequenceNode]()):
         return False
-    comptime sequence = node[SequenceNode]
-    comptime if sequence.count != 3:
+    var sequence = node[SequenceNode]
+    if sequence.count != 3:
         return False
-    comptime prefix = nodes[sequence.items[0]]
-    comptime gap_node = nodes[sequence.items[1]]
-    comptime suffix = nodes[sequence.items[2]]
-    comptime if (
+    var prefix = nodes[sequence.items[0]]
+    var gap_node = nodes[sequence.items[1]]
+    var suffix = nodes[sequence.items[2]]
+    if (
         not prefix.isa[LiteralNode]()
         or prefix[LiteralNode].value.byte_length() == 0
         or not suffix.isa[LiteralNode]()
         or suffix[LiteralNode].value.byte_length() == 0
     ):
         return False
-    comptime guard gap_node.isa[RepeatNode]() else:
+    if not (gap_node.isa[RepeatNode]()):
         return False
-    comptime gap = gap_node[RepeatNode]
-    comptime if (gap.minimum != 0 or gap.maximum <= 0 or not gap.greedy):
+    var gap = gap_node[RepeatNode]
+    if gap.minimum != 0 or gap.maximum <= 0 or not gap.greedy:
         return False
-    comptime child = nodes[gap.child]
-    comptime guard child.isa[SequenceNode]() else:
+    var child = nodes[gap.child]
+    if not (child.isa[SequenceNode]()):
         return False
-    comptime middle = child[SequenceNode]
-    comptime if middle.count != 3:
+    var middle = child[SequenceNode]
+    if middle.count != 3:
         return False
-    comptime leading_node = nodes[middle.items[0]]
-    comptime dot_node = nodes[middle.items[1]]
-    comptime trailing_node = nodes[middle.items[2]]
-    comptime if (
+    var leading_node = nodes[middle.items[0]]
+    var dot_node = nodes[middle.items[1]]
+    var trailing_node = nodes[middle.items[2]]
+    if (
         not leading_node.isa[RepeatNode]()
         or not dot_node.isa[RepeatNode]()
         or not trailing_node.isa[RepeatNode]()
     ):
         return False
-    comptime leading = leading_node[RepeatNode]
-    comptime dot = dot_node[RepeatNode]
-    comptime trailing = trailing_node[RepeatNode]
-    comptime if (
+    var leading = leading_node[RepeatNode]
+    var dot = dot_node[RepeatNode]
+    var trailing = trailing_node[RepeatNode]
+    if (
         leading.minimum != 0
         or leading.maximum != -1
         or not leading.greedy
@@ -632,9 +778,9 @@ def _is_bounded_line_gap_option[
         or not trailing.greedy
     ):
         return False
-    comptime leading_child = nodes[leading.child]
-    comptime dot_child = nodes[dot.child]
-    comptime trailing_child = nodes[trailing.child]
+    var leading_child = nodes[leading.child]
+    var dot_child = nodes[dot.child]
+    var trailing_child = nodes[trailing.child]
     return (
         leading_child.isa[CharClassNode]()
         and leading_child[CharClassNode].kind == CHAR_ASCII_WHITESPACE
@@ -645,77 +791,96 @@ def _is_bounded_line_gap_option[
     )
 
 
-def _is_bounded_line_gap_literal_alternation[
+def _is_bounded_line_gap_option[
     nodes: List[RegexNode], node_index: Int
 ]() -> Bool:
-    comptime node = nodes[node_index]
-    comptime guard node.isa[OrNode]() else:
+    return comptime (_analyze_is_bounded_line_gap_option(nodes, node_index))
+
+
+def _analyze_is_bounded_line_gap_literal_alternation(
+    nodes: List[RegexNode], node_index: Int
+) -> Bool:
+    var node = nodes[node_index]
+    if not (node.isa[OrNode]()):
         return False
-    comptime alternation = node[OrNode]
-    comptime if alternation.count == 0:
+    var alternation = node[OrNode]
+    if alternation.count == 0:
         return False
-    comptime for option in range(alternation.count):
-        comptime if not _is_bounded_line_gap_option[
+    for option in range(alternation.count):
+        if not _analyze_is_bounded_line_gap_option(
             nodes, alternation.options[option]
-        ]():
+        ):
             return False
     return True
 
 
-def _multiline_literal_edge_index[
+def _is_bounded_line_gap_literal_alternation[
     nodes: List[RegexNode], node_index: Int
-]() -> Int:
+]() -> Bool:
+    return comptime (
+        _analyze_is_bounded_line_gap_literal_alternation(nodes, node_index)
+    )
+
+
+def _analyze_multiline_literal_edge_index(
+    nodes: List[RegexNode], node_index: Int
+) -> Int:
     """Return the shared literal in `(?m)^literal|literal$`, or -1."""
-    comptime node = nodes[node_index]
-    comptime guard node.isa[OrNode]() else:
+    var node = nodes[node_index]
+    if not (node.isa[OrNode]()):
         return -1
-    comptime alternation = node[OrNode]
-    comptime guard alternation.count == 2 else:
+    var alternation = node[OrNode]
+    if not (alternation.count == 2):
         return -1
-    comptime first_node = nodes[alternation.options[0]]
-    comptime second_node = nodes[alternation.options[1]]
-    comptime guard (
-        first_node.isa[SequenceNode]() and second_node.isa[SequenceNode]()
-    ) else:
+    var first_node = nodes[alternation.options[0]]
+    var second_node = nodes[alternation.options[1]]
+    if not (
+        (first_node.isa[SequenceNode]() and second_node.isa[SequenceNode]())
+    ):
         return -1
-    comptime first = first_node[SequenceNode]
-    comptime second = second_node[SequenceNode]
-    comptime guard second.count == 2 else:
+    var first = first_node[SequenceNode]
+    var second = second_node[SequenceNode]
+    if not (second.count == 2):
         return -1
-    comptime second_literal = nodes[second.items[0]]
-    comptime second_anchor = nodes[second.items[1]]
-    comptime guard (
-        second_literal.isa[LiteralNode]() and second_anchor.isa[ZeroWidthNode]()
-    ) else:
+    var second_literal = nodes[second.items[0]]
+    var second_anchor = nodes[second.items[1]]
+    if not (
+        (
+            second_literal.isa[LiteralNode]()
+            and second_anchor.isa[ZeroWidthNode]()
+        )
+    ):
         return -1
-    comptime if (second_anchor[ZeroWidthNode].kind != ASSERT_LINE_END):
+    if second_anchor[ZeroWidthNode].kind != ASSERT_LINE_END:
         return -1
-    comptime if first.count == 2:
-        comptime first_anchor = nodes[first.items[0]]
-        comptime first_literal = nodes[first.items[1]]
-        comptime if (
+    if first.count == 2:
+        var first_anchor = nodes[first.items[0]]
+        var first_literal = nodes[first.items[1]]
+        if (
             first_anchor.isa[ZeroWidthNode]()
             and first_literal.isa[LiteralNode]()
         ):
-            comptime if (
+            if (
                 first_anchor[ZeroWidthNode].kind == ASSERT_LINE_START
                 and first_literal[LiteralNode].value
                 == second_literal[LiteralNode].value
                 and first_literal[LiteralNode].value.byte_length() > 0
             ):
                 return first.items[1]
-    comptime guard first.count == 3 else:
+    if not (first.count == 3):
         return -1
-    comptime empty = nodes[first.items[0]]
-    comptime first_anchor = nodes[first.items[1]]
-    comptime first_literal = nodes[first.items[2]]
-    comptime guard (
-        empty.isa[EmptyNode]()
-        and first_anchor.isa[ZeroWidthNode]()
-        and first_literal.isa[LiteralNode]()
-    ) else:
+    var empty = nodes[first.items[0]]
+    var first_anchor = nodes[first.items[1]]
+    var first_literal = nodes[first.items[2]]
+    if not (
+        (
+            empty.isa[EmptyNode]()
+            and first_anchor.isa[ZeroWidthNode]()
+            and first_literal.isa[LiteralNode]()
+        )
+    ):
         return -1
-    comptime if (
+    if (
         first_anchor[ZeroWidthNode].kind == ASSERT_LINE_START
         and first_literal[LiteralNode].value
         == second_literal[LiteralNode].value
@@ -725,71 +890,102 @@ def _multiline_literal_edge_index[
     return -1
 
 
+def _multiline_literal_edge_index[
+    nodes: List[RegexNode], node_index: Int
+]() -> Int:
+    return comptime (_analyze_multiline_literal_edge_index(nodes, node_index))
+
+
+def _analyze_is_multiline_literal_edge_alternation(
+    nodes: List[RegexNode], node_index: Int
+) -> Bool:
+    return _analyze_multiline_literal_edge_index(nodes, node_index) >= 0
+
+
 def _is_multiline_literal_edge_alternation[
     nodes: List[RegexNode], node_index: Int
 ]() -> Bool:
-    return _multiline_literal_edge_index[nodes, node_index]() >= 0
+    return comptime (
+        _analyze_is_multiline_literal_edge_alternation(nodes, node_index)
+    )
+
+
+def _analyze_is_bounded_prefix_literal_alternation(
+    nodes: List[RegexNode], node_index: Int
+) -> Bool:
+    """Recognize `one-byte-class{m,n} (literal|...)`."""
+    var node = nodes[node_index]
+    if not (node.isa[SequenceNode]()):
+        return False
+    var sequence = node[SequenceNode]
+    if not (sequence.count == 2):
+        return False
+    var prefix = nodes[sequence.items[0]]
+    var suffix = nodes[sequence.items[1]]
+    if not (prefix.isa[RepeatNode]() and suffix.isa[OrNode]()):
+        return False
+    var repeat = prefix[RepeatNode]
+    return (
+        repeat.maximum >= 0
+        and _analyze_is_one_byte_class_node(nodes, repeat.child)
+        and _analyze_all_literal_options(nodes, suffix[OrNode])
+    )
 
 
 def _is_bounded_prefix_literal_alternation[
     nodes: List[RegexNode], node_index: Int
 ]() -> Bool:
-    """Recognize `one-byte-class{m,n} (literal|...)`."""
-    comptime node = nodes[node_index]
-    comptime guard node.isa[SequenceNode]() else:
+    return comptime (
+        _analyze_is_bounded_prefix_literal_alternation(nodes, node_index)
+    )
+
+
+def _analyze_is_class_literal_alternation_with_suffix(
+    nodes: List[RegexNode], node_index: Int
+) -> Bool:
+    """Recognize `([class]literal|...) [class]`."""
+    var node = nodes[node_index]
+    if not (node.isa[SequenceNode]()):
         return False
-    comptime sequence = node[SequenceNode]
-    comptime guard sequence.count == 2 else:
+    var sequence = node[SequenceNode]
+    if not (sequence.count == 2):
         return False
-    comptime prefix = nodes[sequence.items[0]]
-    comptime suffix = nodes[sequence.items[1]]
-    comptime guard prefix.isa[RepeatNode]() and suffix.isa[OrNode]() else:
+    var prefix = nodes[sequence.items[0]]
+    if not (prefix.isa[OrNode]()):
         return False
-    comptime repeat = prefix[RepeatNode]
-    return (
-        repeat.maximum >= 0
-        and _is_one_byte_class_node[nodes, repeat.child]()
-        and _all_literal_options[nodes, suffix[OrNode]]()
+    var alternation = prefix[OrNode]
+    for i in range(alternation.count):
+        var option = nodes[alternation.options[i]]
+        if not (option.isa[SequenceNode]()):
+            return False
+        var option_sequence = option[SequenceNode]
+        if not (option_sequence.count == 2):
+            return False
+        var literal = nodes[option_sequence.items[1]]
+        if (
+            not _analyze_is_one_byte_class_node(nodes, option_sequence.items[0])
+            or not literal.isa[LiteralNode]()
+            or literal[LiteralNode].value.byte_length() == 0
+        ):
+            return False
+    return alternation.count > 0 and _analyze_is_one_byte_class_node(
+        nodes, sequence.items[1]
     )
 
 
 def _is_class_literal_alternation_with_suffix[
     nodes: List[RegexNode], node_index: Int
 ]() -> Bool:
-    """Recognize `([class]literal|...) [class]`."""
-    comptime node = nodes[node_index]
-    comptime guard node.isa[SequenceNode]() else:
-        return False
-    comptime sequence = node[SequenceNode]
-    comptime guard sequence.count == 2 else:
-        return False
-    comptime prefix = nodes[sequence.items[0]]
-    comptime guard prefix.isa[OrNode]() else:
-        return False
-    comptime alternation = prefix[OrNode]
-    comptime for i in range(alternation.count):
-        comptime option = nodes[alternation.options[i]]
-        comptime guard option.isa[SequenceNode]() else:
-            return False
-        comptime option_sequence = option[SequenceNode]
-        comptime guard option_sequence.count == 2 else:
-            return False
-        comptime literal = nodes[option_sequence.items[1]]
-        comptime if (
-            not _is_one_byte_class_node[nodes, option_sequence.items[0]]()
-            or not literal.isa[LiteralNode]()
-            or literal[LiteralNode].value.byte_length() == 0
-        ):
-            return False
-    return (
-        alternation.count > 0
-        and _is_one_byte_class_node[nodes, sequence.items[1]]()
+    return comptime (
+        _analyze_is_class_literal_alternation_with_suffix(nodes, node_index)
     )
 
 
-def _is_one_byte_class_node[nodes: List[RegexNode], node_index: Int]() -> Bool:
-    comptime node = nodes[node_index]
-    comptime if node.isa[CharClassNode]():
+def _analyze_is_one_byte_class_node(
+    nodes: List[RegexNode], node_index: Int
+) -> Bool:
+    var node = nodes[node_index]
+    if node.isa[CharClassNode]():
         return (
             node[CharClassNode].kind < CHAR_UNICODE_DOT
             or CHAR_UNICODE_DOTALL < node[CharClassNode].kind < 10
@@ -797,43 +993,57 @@ def _is_one_byte_class_node[nodes: List[RegexNode], node_index: Int]() -> Bool:
     return node.isa[BracketClassNode]()
 
 
-def _nodes_are_disjoint[
+def _is_one_byte_class_node[nodes: List[RegexNode], node_index: Int]() -> Bool:
+    return comptime (_analyze_is_one_byte_class_node(nodes, node_index))
+
+
+def _analyze_nodes_are_disjoint(
     nodes: List[RegexNode], left_index: Int, right_index: Int
-]() -> Bool:
-    comptime for value in range(256):
-        comptime guard _one_byte_atom_accepts[nodes, left_index](value) else:
+) -> Bool:
+    for value in range(256):
+        if not (_analyze_one_byte_atom_accepts(nodes, left_index, value)):
             continue
-        comptime if _one_byte_atom_accepts[nodes, right_index](value):
+        if _analyze_one_byte_atom_accepts(nodes, right_index, value):
             return False
     return True
 
 
-def _is_symmetric_bounded_delimited_sequence[
-    nodes: List[RegexNode], node_index: Int
+def _nodes_are_disjoint[
+    nodes: List[RegexNode], left_index: Int, right_index: Int
 ]() -> Bool:
+    return comptime (
+        _analyze_nodes_are_disjoint(nodes, left_index, right_index)
+    )
+
+
+def _analyze_is_symmetric_bounded_delimited_sequence(
+    nodes: List[RegexNode], node_index: Int
+) -> Bool:
     """Recognize `D [^D]{m,n} C D` where `C` and `D` are disjoint."""
-    comptime node = nodes[node_index]
-    comptime guard node.isa[SequenceNode]() else:
+    var node = nodes[node_index]
+    if not (node.isa[SequenceNode]()):
         return False
-    comptime sequence = node[SequenceNode]
-    comptime guard sequence.count == 4 else:
+    var sequence = node[SequenceNode]
+    if not (sequence.count == 4):
         return False
-    comptime prefix_node = nodes[sequence.items[0]]
-    comptime repeat_node = nodes[sequence.items[1]]
-    comptime suffix_node = nodes[sequence.items[3]]
-    comptime guard (
-        prefix_node.isa[BracketClassNode]()
-        and repeat_node.isa[RepeatNode]()
-        and suffix_node.isa[BracketClassNode]()
-    ) else:
+    var prefix_node = nodes[sequence.items[0]]
+    var repeat_node = nodes[sequence.items[1]]
+    var suffix_node = nodes[sequence.items[3]]
+    if not (
+        (
+            prefix_node.isa[BracketClassNode]()
+            and repeat_node.isa[RepeatNode]()
+            and suffix_node.isa[BracketClassNode]()
+        )
+    ):
         return False
-    comptime prefix = prefix_node[BracketClassNode]
-    comptime repeat = repeat_node[RepeatNode]
-    comptime repeat_child_node = nodes[repeat.child]
-    comptime suffix = suffix_node[BracketClassNode]
-    comptime guard repeat_child_node.isa[BracketClassNode]() else:
+    var prefix = prefix_node[BracketClassNode]
+    var repeat = repeat_node[RepeatNode]
+    var repeat_child_node = nodes[repeat.child]
+    var suffix = suffix_node[BracketClassNode]
+    if not (repeat_child_node.isa[BracketClassNode]()):
         return False
-    comptime repeat_child = repeat_child_node[BracketClassNode]
+    var repeat_child = repeat_child_node[BracketClassNode]
     return (
         not prefix.negated
         and repeat_child.negated
@@ -841,8 +1051,18 @@ def _is_symmetric_bounded_delimited_sequence[
         and repeat.maximum >= 0
         and _same_bracket_ranges(prefix, repeat_child)
         and _same_bracket_ranges(prefix, suffix)
-        and _is_one_byte_class_node[nodes, sequence.items[2]]()
-        and _nodes_are_disjoint[nodes, sequence.items[0], sequence.items[2]]()
+        and _analyze_is_one_byte_class_node(nodes, sequence.items[2])
+        and _analyze_nodes_are_disjoint(
+            nodes, sequence.items[0], sequence.items[2]
+        )
+    )
+
+
+def _is_symmetric_bounded_delimited_sequence[
+    nodes: List[RegexNode], node_index: Int
+]() -> Bool:
+    return comptime (
+        _analyze_is_symmetric_bounded_delimited_sequence(nodes, node_index)
     )
 
 
@@ -857,55 +1077,78 @@ def _is_exact_bracket_range[
     )
 
 
-def _is_exact_bracket_node_range[
+def _analyze_is_exact_bracket_range(
+    node: BracketClassNode, low: Int, high: Int
+) -> Bool:
+    return Bool(
+        not node.negated
+        and node.count == 1
+        and node.lows[0] == low
+        and node.highs[0] == high
+    )
+
+
+def _analyze_is_exact_bracket_node_range(
     low: Int, high: Int, node: RegexNode
-]() -> Bool:
-    comptime if node.isa[BracketClassNode]():
-        return _is_exact_bracket_range[node[BracketClassNode]](low, high)
+) -> Bool:
+    if node.isa[BracketClassNode]():
+        return _analyze_is_exact_bracket_range(
+            node[BracketClassNode], low, high
+        )
     return False
 
 
-def _is_bounded_capitalized_word_sequence[
-    nodes: List[RegexNode], node_index: Int
+def _is_exact_bracket_node_range[
+    low: Int, high: Int, node: RegexNode
 ]() -> Bool:
+    return comptime (_analyze_is_exact_bracket_node_range(low, high, node))
+
+
+def _analyze_is_bounded_capitalized_word_sequence(
+    nodes: List[RegexNode], node_index: Int
+) -> Bool:
     """Recognize `(?:[A-Z][a-z]+\\s*){m,n}`."""
-    comptime node = nodes[node_index]
-    comptime guard node.isa[RepeatNode]() else:
+    var node = nodes[node_index]
+    if not (node.isa[RepeatNode]()):
         return False
-    comptime outer = node[RepeatNode]
-    comptime child_node = nodes[outer.child]
-    comptime guard (
-        outer.minimum > 0
-        and outer.maximum >= outer.minimum
-        and outer.greedy
-        and child_node.isa[SequenceNode]()
-    ) else:
+    var outer = node[RepeatNode]
+    var child_node = nodes[outer.child]
+    if not (
+        (
+            outer.minimum > 0
+            and outer.maximum >= outer.minimum
+            and outer.greedy
+            and child_node.isa[SequenceNode]()
+        )
+    ):
         return False
-    comptime child = child_node[SequenceNode]
-    comptime guard child.count == 3 else:
+    var child = child_node[SequenceNode]
+    if not (child.count == 3):
         return False
-    comptime uppercase_node = nodes[child.items[0]]
-    comptime lowercase_repeat_node = nodes[child.items[1]]
-    comptime whitespace_repeat_node = nodes[child.items[2]]
-    comptime guard (
-        uppercase_node.isa[BracketClassNode]()
-        and lowercase_repeat_node.isa[RepeatNode]()
-        and whitespace_repeat_node.isa[RepeatNode]()
-    ) else:
+    var uppercase_node = nodes[child.items[0]]
+    var lowercase_repeat_node = nodes[child.items[1]]
+    var whitespace_repeat_node = nodes[child.items[2]]
+    if not (
+        (
+            uppercase_node.isa[BracketClassNode]()
+            and lowercase_repeat_node.isa[RepeatNode]()
+            and whitespace_repeat_node.isa[RepeatNode]()
+        )
+    ):
         return False
-    comptime uppercase = uppercase_node[BracketClassNode]
-    comptime lowercase_repeat = lowercase_repeat_node[RepeatNode]
-    comptime whitespace_repeat = whitespace_repeat_node[RepeatNode]
-    comptime lowercase_node = nodes[lowercase_repeat.child]
-    comptime whitespace_node = nodes[whitespace_repeat.child]
-    comptime if (
+    var uppercase = uppercase_node[BracketClassNode]
+    var lowercase_repeat = lowercase_repeat_node[RepeatNode]
+    var whitespace_repeat = whitespace_repeat_node[RepeatNode]
+    var lowercase_node = nodes[lowercase_repeat.child]
+    var whitespace_node = nodes[whitespace_repeat.child]
+    if (
         lowercase_node.isa[BracketClassNode]()
         and whitespace_node.isa[CharClassNode]()
     ):
         return Bool(
-            _is_exact_bracket_range[uppercase](ord("A"), ord("Z"))
-            and _is_exact_bracket_range[lowercase_node[BracketClassNode]](
-                ord("a"), ord("z")
+            _analyze_is_exact_bracket_range(uppercase, ord("A"), ord("Z"))
+            and _analyze_is_exact_bracket_range(
+                lowercase_node[BracketClassNode], ord("a"), ord("z")
             )
             and lowercase_repeat.minimum == 1
             and lowercase_repeat.maximum == -1
@@ -918,308 +1161,437 @@ def _is_bounded_capitalized_word_sequence[
     return False
 
 
-def _is_nested_run_then_disjoint_class[
+def _is_bounded_capitalized_word_sequence[
     nodes: List[RegexNode], node_index: Int
 ]() -> Bool:
+    return comptime (
+        _analyze_is_bounded_capitalized_word_sequence(nodes, node_index)
+    )
+
+
+def _analyze_is_nested_run_then_disjoint_class(
+    nodes: List[RegexNode], node_index: Int
+) -> Bool:
     """Recognize `(byte_atom+)*class` with disjoint byte predicates."""
-    comptime node = nodes[node_index]
-    comptime guard node.isa[SequenceNode]() else:
+    var node = nodes[node_index]
+    if not (node.isa[SequenceNode]()):
         return False
-    comptime sequence = node[SequenceNode]
-    comptime guard sequence.count == 2 else:
+    var sequence = node[SequenceNode]
+    if not (sequence.count == 2):
         return False
-    comptime outer_node = nodes[sequence.items[0]]
-    comptime guard outer_node.isa[RepeatNode]() else:
+    var outer_node = nodes[sequence.items[0]]
+    if not (outer_node.isa[RepeatNode]()):
         return False
-    comptime outer = outer_node[RepeatNode]
-    comptime inner_node = nodes[outer.child]
-    comptime guard inner_node.isa[RepeatNode]() else:
+    var outer = outer_node[RepeatNode]
+    var inner_node = nodes[outer.child]
+    if not (inner_node.isa[RepeatNode]()):
         return False
-    comptime inner = inner_node[RepeatNode]
-    comptime if not (
+    var inner = inner_node[RepeatNode]
+    if not (
         outer.minimum == 0
         and outer.maximum == -1
         and outer.greedy
         and inner.minimum == 1
         and inner.maximum == -1
         and inner.greedy
-        and _is_one_byte_class_node[nodes, sequence.items[1]]()
+        and _analyze_is_one_byte_class_node(nodes, sequence.items[1])
     ):
         return False
-    comptime atom = nodes[inner.child]
-    comptime if atom.isa[LiteralNode]():
-        comptime literal = atom[LiteralNode]
-        comptime if literal.value.byte_length() == 1:
-            return not _one_byte_atom_accepts[nodes, sequence.items[1]](
-                Int(literal.value.as_bytes()[0])
+    var atom = nodes[inner.child]
+    if atom.isa[LiteralNode]():
+        var literal = atom[LiteralNode]
+        if literal.value.byte_length() == 1:
+            return not _analyze_one_byte_atom_accepts(
+                nodes, sequence.items[1], Int(literal.value.as_bytes()[0])
             )
         return False
-    comptime if _is_one_byte_class_node[nodes, inner.child]():
-        return _nodes_are_disjoint[nodes, inner.child, sequence.items[1]]()
+    if _analyze_is_one_byte_class_node(nodes, inner.child):
+        return _analyze_nodes_are_disjoint(
+            nodes, inner.child, sequence.items[1]
+        )
     return False
 
 
-def _is_end_assertion_node[nodes: List[RegexNode], node_index: Int]() -> Bool:
-    comptime node = nodes[node_index]
-    comptime if node.isa[ZeroWidthNode]():
+def _is_nested_run_then_disjoint_class[
+    nodes: List[RegexNode], node_index: Int
+]() -> Bool:
+    return comptime (
+        _analyze_is_nested_run_then_disjoint_class(nodes, node_index)
+    )
+
+
+def _analyze_is_end_assertion_node(
+    nodes: List[RegexNode], node_index: Int
+) -> Bool:
+    var node = nodes[node_index]
+    if node.isa[ZeroWidthNode]():
         return node[ZeroWidthNode].kind == ASSERT_INPUT_END
     return False
 
 
-def _is_start_assertion_node[nodes: List[RegexNode], node_index: Int]() -> Bool:
-    comptime node = nodes[node_index]
-    comptime if node.isa[ZeroWidthNode]():
+def _is_end_assertion_node[nodes: List[RegexNode], node_index: Int]() -> Bool:
+    return comptime (_analyze_is_end_assertion_node(nodes, node_index))
+
+
+def _analyze_is_start_assertion_node(
+    nodes: List[RegexNode], node_index: Int
+) -> Bool:
+    var node = nodes[node_index]
+    if node.isa[ZeroWidthNode]():
         return node[ZeroWidthNode].kind == ASSERT_INPUT_START
     return False
+
+
+def _is_start_assertion_node[nodes: List[RegexNode], node_index: Int]() -> Bool:
+    return comptime (_analyze_is_start_assertion_node(nodes, node_index))
+
+
+def _analyze_simple_infix_literal_item_from(
+    nodes: List[RegexNode], sequence: SequenceNode, item: Int, found: Int
+) -> Int:
+    if not (item != sequence.count):
+        return found
+    var node_index = sequence.items[item]
+    var node = nodes[node_index]
+    if node.isa[LiteralNode]():
+        if node[LiteralNode].value.byte_length() == 0:
+            return -1
+        if found < 0 or (
+            node[LiteralNode].value.byte_length()
+            > nodes[sequence.items[found]][LiteralNode].value.byte_length()
+        ):
+            return _analyze_simple_infix_literal_item_from(
+                nodes, sequence, item + 1, item
+            )
+        return _analyze_simple_infix_literal_item_from(
+            nodes, sequence, item + 1, found
+        )
+    elif node.isa[RepeatNode]():
+        if not _analyze_is_one_byte_class_node(nodes, node[RepeatNode].child):
+            return -1
+        var repeat_child = nodes[node[RepeatNode].child]
+        if repeat_child.isa[CharClassNode]():
+            if repeat_child[CharClassNode].kind == CHAR_BYTE_DOT:
+                return -1
+    elif not (
+        node.isa[EmptyNode]()
+        or node.isa[ZeroWidthNode]()
+        or _analyze_is_one_byte_class_node(nodes, node_index)
+    ):
+        return -1
+    return _analyze_simple_infix_literal_item_from(
+        nodes, sequence, item + 1, found
+    )
 
 
 def _simple_infix_literal_item_from[
     nodes: List[RegexNode], sequence: SequenceNode, item: Int, found: Int
 ]() -> Int:
-    comptime guard item != sequence.count else:
-        return found
-    comptime node_index = sequence.items[item]
-    comptime node = nodes[node_index]
-    comptime if node.isa[LiteralNode]():
-        comptime if node[LiteralNode].value.byte_length() == 0:
-            return -1
-        comptime if found < 0 or (
-            node[LiteralNode].value.byte_length()
-            > nodes[sequence.items[found]][LiteralNode].value.byte_length()
-        ):
-            return _simple_infix_literal_item_from[
-                nodes, sequence, item + 1, item
-            ]()
-        return _simple_infix_literal_item_from[
-            nodes, sequence, item + 1, found
-        ]()
-    elif node.isa[RepeatNode]():
-        comptime if not _is_one_byte_class_node[
-            nodes, node[RepeatNode].child
-        ]():
-            return -1
-        comptime repeat_child = nodes[node[RepeatNode].child]
-        comptime if repeat_child.isa[CharClassNode]():
-            comptime if repeat_child[CharClassNode].kind == CHAR_BYTE_DOT:
-                return -1
-    elif not (
-        node.isa[EmptyNode]()
-        or node.isa[ZeroWidthNode]()
-        or _is_one_byte_class_node[nodes, node_index]()
-    ):
+    return comptime (
+        _analyze_simple_infix_literal_item_from(nodes, sequence, item, found)
+    )
+
+
+def _analyze_simple_infix_literal_item_for_root(
+    nodes: List[RegexNode], node_index: Int
+) -> Int:
+    var node = nodes[node_index]
+    if not (node.isa[SequenceNode]()):
         return -1
-    return _simple_infix_literal_item_from[nodes, sequence, item + 1, found]()
+    var sequence = node[SequenceNode]
+    var item = _analyze_simple_infix_literal_item_from(nodes, sequence, 0, -1)
+    if item < 0:
+        return -1
+    # If a greedy prefix accepts the literal's first byte and nothing
+    # follows the literal, the regex must choose the last viable literal
+    # in that run. A first-candidate prefilter would change the span.
+    if item == sequence.count - 1 and item > 0:
+        var previous = nodes[sequence.items[item - 1]]
+        if previous.isa[RepeatNode]():
+            var repeat = previous[RepeatNode]
+            var literal = nodes[sequence.items[item]][LiteralNode]
+            var first = Int(literal.value.as_bytes()[0])
+            if _analyze_one_byte_atom_accepts(nodes, repeat.child, first):
+                return -1
+    return item
 
 
 def _simple_infix_literal_item_for_root[
     nodes: List[RegexNode], node_index: Int
 ]() -> Int:
-    comptime node = nodes[node_index]
-    comptime guard node.isa[SequenceNode]() else:
+    return comptime (
+        _analyze_simple_infix_literal_item_for_root(nodes, node_index)
+    )
+
+
+def _analyze_simple_class_anchor_item_from(
+    nodes: List[RegexNode], sequence: SequenceNode, item: Int, best: Int
+) -> Int:
+    if not (item != sequence.count):
+        return best
+    var node_index = sequence.items[item]
+    var node = nodes[node_index]
+    if _analyze_is_one_byte_class_node(nodes, node_index):
+        if best < 0 or (
+            _analyze_one_byte_node_coverage(nodes, node_index)
+            < _analyze_one_byte_node_coverage(nodes, sequence.items[best])
+        ):
+            return _analyze_simple_class_anchor_item_from(
+                nodes, sequence, item + 1, item
+            )
+    elif node.isa[RepeatNode]():
+        if not _analyze_is_one_byte_class_node(nodes, node[RepeatNode].child):
+            return -1
+    elif node.isa[LiteralNode]():
+        if node[LiteralNode].value.byte_length() == 0:
+            return -1
+    elif not (node.isa[EmptyNode]() or node.isa[ZeroWidthNode]()):
         return -1
-    comptime sequence = node[SequenceNode]
-    comptime item = _simple_infix_literal_item_from[nodes, sequence, 0, -1]()
-    comptime if item < 0:
-        return -1
-    # If a greedy prefix accepts the literal's first byte and nothing
-    # follows the literal, the regex must choose the last viable literal
-    # in that run. A first-candidate prefilter would change the span.
-    comptime if item == sequence.count - 1 and item > 0:
-        comptime previous = nodes[sequence.items[item - 1]]
-        comptime if previous.isa[RepeatNode]():
-            comptime repeat = previous[RepeatNode]
-            comptime literal = nodes[sequence.items[item]][LiteralNode]
-            comptime first = Int(literal.value.as_bytes()[0])
-            comptime if _one_byte_atom_accepts[nodes, repeat.child](first):
-                return -1
-    return item
+    return _analyze_simple_class_anchor_item_from(
+        nodes, sequence, item + 1, best
+    )
 
 
 def _simple_class_anchor_item_from[
     nodes: List[RegexNode], sequence: SequenceNode, item: Int, best: Int
 ]() -> Int:
-    comptime guard item != sequence.count else:
-        return best
-    comptime node_index = sequence.items[item]
-    comptime node = nodes[node_index]
-    comptime if _is_one_byte_class_node[nodes, node_index]():
-        comptime if best < 0 or (
-            _one_byte_node_coverage[nodes, node_index]()
-            < _one_byte_node_coverage[nodes, sequence.items[best]]()
-        ):
-            return _simple_class_anchor_item_from[
-                nodes, sequence, item + 1, item
-            ]()
-    elif node.isa[RepeatNode]():
-        comptime if not _is_one_byte_class_node[
-            nodes, node[RepeatNode].child
-        ]():
-            return -1
-    elif node.isa[LiteralNode]():
-        comptime if node[LiteralNode].value.byte_length() == 0:
-            return -1
-    elif not (node.isa[EmptyNode]() or node.isa[ZeroWidthNode]()):
-        return -1
-    return _simple_class_anchor_item_from[nodes, sequence, item + 1, best]()
+    return comptime (
+        _analyze_simple_class_anchor_item_from(nodes, sequence, item, best)
+    )
+
+
+def _analyze_simple_class_anchor_item_for_root(
+    nodes: List[RegexNode], node_index: Int
+) -> Int:
+    """Select a required direct byte class in a simple byte sequence."""
+    var node = nodes[node_index]
+    if node.isa[SequenceNode]():
+        return _analyze_simple_class_anchor_item_from(
+            nodes, node[SequenceNode], 0, -1
+        )
+    return -1
 
 
 def _simple_class_anchor_item_for_root[
     nodes: List[RegexNode], node_index: Int
 ]() -> Int:
-    """Select a required direct byte class in a simple byte sequence."""
-    comptime node = nodes[node_index]
-    comptime if node.isa[SequenceNode]():
-        return _simple_class_anchor_item_from[
-            nodes, node[SequenceNode], 0, -1
-        ]()
-    return -1
+    return comptime (
+        _analyze_simple_class_anchor_item_for_root(nodes, node_index)
+    )
 
 
-def _leading_repeat_literal_item[
+def _analyze_leading_repeat_literal_item(
     nodes: List[RegexNode], node_index: Int, require_disjoint: Bool = True
-]() -> Int:
+) -> Int:
     """Return the mandatory literal after a leading one-byte repeat."""
-    comptime node = nodes[node_index]
-    comptime guard node.isa[SequenceNode]() else:
+    var node = nodes[node_index]
+    if not (node.isa[SequenceNode]()):
         return -1
-    comptime sequence = node[SequenceNode]
-    comptime guard sequence.count >= 2 else:
+    var sequence = node[SequenceNode]
+    if not (sequence.count >= 2):
         return -1
-    comptime repeat_node = nodes[sequence.items[0]]
-    comptime literal_node = nodes[sequence.items[1]]
-    comptime guard (
-        repeat_node.isa[RepeatNode]() and literal_node.isa[LiteralNode]()
-    ) else:
+    var repeat_node = nodes[sequence.items[0]]
+    var literal_node = nodes[sequence.items[1]]
+    if not (
+        (repeat_node.isa[RepeatNode]() and literal_node.isa[LiteralNode]())
+    ):
         return -1
-    comptime repeat = repeat_node[RepeatNode]
-    comptime literal = literal_node[LiteralNode]
-    comptime if (
+    var repeat = repeat_node[RepeatNode]
+    var literal = literal_node[LiteralNode]
+    if (
         repeat.minimum > 0
-        and _is_one_byte_class_node[nodes, repeat.child]()
+        and _analyze_is_one_byte_class_node(nodes, repeat.child)
         and literal.value.byte_length() > 0
         and (
             not require_disjoint
-            or not _literal_bytes_all_accepted_by_node[
+            or not _analyze_literal_bytes_all_accepted_by_node(
                 nodes, repeat.child, literal.value, 0
-            ]()
+            )
         )
     ):
         return 1
     return -1
 
 
+def _leading_repeat_literal_item[
+    nodes: List[RegexNode], node_index: Int, require_disjoint: Bool = True
+]() -> Int:
+    return comptime (
+        _analyze_leading_repeat_literal_item(
+            nodes, node_index, require_disjoint
+        )
+    )
+
+
+def _analyze_literal_bytes_all_accepted_by_node(
+    nodes: List[RegexNode], node_index: Int, literal: String, position: Int
+) -> Bool:
+    """Return whether every literal byte belongs to one byte predicate."""
+    if not (position != literal.byte_length()):
+        return True
+    if not _analyze_one_byte_atom_accepts(
+        nodes, node_index, Int(literal.as_bytes()[position])
+    ):
+        return False
+    return _analyze_literal_bytes_all_accepted_by_node(
+        nodes, node_index, literal, position + 1
+    )
+
+
 def _literal_bytes_all_accepted_by_node[
     nodes: List[RegexNode], node_index: Int, literal: String, position: Int
 ]() -> Bool:
-    """Return whether every literal byte belongs to one byte predicate."""
-    comptime guard position != literal.byte_length() else:
-        return True
-    comptime if not _one_byte_atom_accepts[nodes, node_index](
-        Int(literal.as_bytes()[position])
-    ):
+    return comptime (
+        _analyze_literal_bytes_all_accepted_by_node(
+            nodes, node_index, literal, position
+        )
+    )
+
+
+def _analyze_is_reverse_suffix_class_sequence(
+    nodes: List[RegexNode], node_index: Int
+) -> Bool:
+    """Recognize `one-byte literal class* one-byte` sequences."""
+    var node = nodes[node_index]
+    if not (node.isa[SequenceNode]()):
         return False
-    return _literal_bytes_all_accepted_by_node[
-        nodes, node_index, literal, position + 1
-    ]()
+    var sequence = node[SequenceNode]
+    if not (sequence.count == 4):
+        return False
+    var middle = nodes[sequence.items[2]]
+    var literal = nodes[sequence.items[1]]
+    if not (middle.isa[RepeatNode]() and literal.isa[LiteralNode]()):
+        return False
+    var repeat = middle[RepeatNode]
+    return (
+        repeat.maximum == -1
+        and _analyze_is_one_byte_class_node(nodes, sequence.items[0])
+        and _analyze_is_one_byte_class_node(nodes, repeat.child)
+        and _analyze_is_one_byte_class_node(nodes, sequence.items[3])
+        and literal[LiteralNode].value.byte_length() > 0
+    )
 
 
 def _is_reverse_suffix_class_sequence[
     nodes: List[RegexNode], node_index: Int
 ]() -> Bool:
-    """Recognize `one-byte literal class* one-byte` sequences."""
-    comptime node = nodes[node_index]
-    comptime guard node.isa[SequenceNode]() else:
-        return False
-    comptime sequence = node[SequenceNode]
-    comptime guard sequence.count == 4 else:
-        return False
-    comptime middle = nodes[sequence.items[2]]
-    comptime literal = nodes[sequence.items[1]]
-    comptime guard middle.isa[RepeatNode]() and literal.isa[LiteralNode]() else:
-        return False
-    comptime repeat = middle[RepeatNode]
-    return (
-        repeat.maximum == -1
-        and _is_one_byte_class_node[nodes, sequence.items[0]]()
-        and _is_one_byte_class_node[nodes, repeat.child]()
-        and _is_one_byte_class_node[nodes, sequence.items[3]]()
-        and literal[LiteralNode].value.byte_length() > 0
+    return comptime (
+        _analyze_is_reverse_suffix_class_sequence(nodes, node_index)
     )
+
+
+def _analyze_unbounded_char_repeat_kind(
+    nodes: List[RegexNode], node_index: Int, minimum: Int
+) -> Int:
+    """Return the repeated character-class kind, or -1."""
+    var node = nodes[node_index]
+    if not (node.isa[RepeatNode]()):
+        return -1
+    var repeat = node[RepeatNode]
+    if not (repeat.minimum == minimum and repeat.maximum == -1):
+        return -1
+    var child = nodes[repeat.child]
+    if child.isa[CharClassNode]():
+        return child[CharClassNode].kind
+    return -1
 
 
 def _unbounded_char_repeat_kind[
     nodes: List[RegexNode], node_index: Int, minimum: Int
 ]() -> Int:
-    """Return the repeated character-class kind, or -1."""
-    comptime node = nodes[node_index]
-    comptime guard node.isa[RepeatNode]() else:
-        return -1
-    comptime repeat = node[RepeatNode]
-    comptime guard repeat.minimum == minimum and repeat.maximum == -1 else:
-        return -1
-    comptime child = nodes[repeat.child]
-    comptime if child.isa[CharClassNode]():
-        return child[CharClassNode].kind
-    return -1
+    return comptime (
+        _analyze_unbounded_char_repeat_kind(nodes, node_index, minimum)
+    )
+
+
+def _analyze_is_zero_or_more_dot(
+    nodes: List[RegexNode], node_index: Int
+) -> Bool:
+    return (
+        _analyze_unbounded_char_repeat_kind(nodes, node_index, 0)
+        == CHAR_BYTE_DOT
+    )
 
 
 def _is_zero_or_more_dot[nodes: List[RegexNode], node_index: Int]() -> Bool:
-    return _unbounded_char_repeat_kind[nodes, node_index, 0]() == CHAR_BYTE_DOT
+    return comptime (_analyze_is_zero_or_more_dot(nodes, node_index))
+
+
+def _analyze_is_zero_or_more_dotall(
+    nodes: List[RegexNode], node_index: Int
+) -> Bool:
+    var kind = _analyze_unbounded_char_repeat_kind(nodes, node_index, 0)
+    return kind == CHAR_BYTE_DOTALL or kind == CHAR_UNICODE_DOTALL
 
 
 def _is_zero_or_more_dotall[nodes: List[RegexNode], node_index: Int]() -> Bool:
-    comptime kind = _unbounded_char_repeat_kind[nodes, node_index, 0]()
-    return kind == CHAR_BYTE_DOTALL or kind == CHAR_UNICODE_DOTALL
+    return comptime (_analyze_is_zero_or_more_dotall(nodes, node_index))
+
+
+def _analyze_is_whole_input_dotall_star(
+    nodes: List[RegexNode], node_index: Int
+) -> Bool:
+    """Recognize a bare `(?s).*`, allowing an inline-flag empty node."""
+    if _analyze_is_zero_or_more_dotall(nodes, node_index):
+        return True
+    var node = nodes[node_index]
+    if not (node.isa[SequenceNode]()):
+        return False
+    var sequence = node[SequenceNode]
+    if not (sequence.count == 2):
+        return False
+    if nodes[sequence.items[0]].isa[EmptyNode]():
+        return _analyze_is_zero_or_more_dotall(nodes, sequence.items[1])
+    return False
 
 
 def _is_whole_input_dotall_star[
     nodes: List[RegexNode], node_index: Int
 ]() -> Bool:
-    """Recognize a bare `(?s).*`, allowing an inline-flag empty node."""
-    comptime if _is_zero_or_more_dotall[nodes, node_index]():
-        return True
-    comptime node = nodes[node_index]
-    comptime guard node.isa[SequenceNode]() else:
-        return False
-    comptime sequence = node[SequenceNode]
-    comptime guard sequence.count == 2 else:
-        return False
-    comptime if nodes[sequence.items[0]].isa[EmptyNode]():
-        return _is_zero_or_more_dotall[nodes, sequence.items[1]]()
-    return False
+    return comptime (_analyze_is_whole_input_dotall_star(nodes, node_index))
 
 
-def _unicode_dot_kind[nodes: List[RegexNode], node_index: Int]() -> Int:
+def _analyze_unicode_dot_kind(nodes: List[RegexNode], node_index: Int) -> Int:
     """Return the Unicode dot class kind, or -1 for any other atom."""
-    comptime node = nodes[node_index]
-    comptime if node.isa[CharClassNode]():
-        comptime kind = node[CharClassNode].kind
-        comptime if kind == CHAR_UNICODE_DOT or kind == CHAR_UNICODE_DOTALL:
+    var node = nodes[node_index]
+    if node.isa[CharClassNode]():
+        var kind = node[CharClassNode].kind
+        if kind == CHAR_UNICODE_DOT or kind == CHAR_UNICODE_DOTALL:
             return kind
         return -1
-    comptime guard node.isa[SequenceNode]() else:
+    if not (node.isa[SequenceNode]()):
         return -1
-    comptime sequence = node[SequenceNode]
-    comptime guard sequence.count == 2 else:
+    var sequence = node[SequenceNode]
+    if not (sequence.count == 2):
         return -1
-    comptime if nodes[sequence.items[0]].isa[EmptyNode]():
-        return _unicode_dot_kind[nodes, sequence.items[1]]()
+    if nodes[sequence.items[0]].isa[EmptyNode]():
+        return _analyze_unicode_dot_kind(nodes, sequence.items[1])
     return -1
 
 
-def _is_unicode_dotall_plus[nodes: List[RegexNode], node_index: Int]() -> Bool:
-    comptime node = nodes[node_index]
-    comptime kind = _unbounded_char_repeat_kind[nodes, node_index, 1]()
-    comptime if kind >= 0:
+def _unicode_dot_kind[nodes: List[RegexNode], node_index: Int]() -> Int:
+    return comptime (_analyze_unicode_dot_kind(nodes, node_index))
+
+
+def _analyze_is_unicode_dotall_plus(
+    nodes: List[RegexNode], node_index: Int
+) -> Bool:
+    var node = nodes[node_index]
+    var kind = _analyze_unbounded_char_repeat_kind(nodes, node_index, 1)
+    if kind >= 0:
         return kind == CHAR_UNICODE_DOTALL
-    comptime guard node.isa[SequenceNode]() else:
+    if not (node.isa[SequenceNode]()):
         return False
-    comptime sequence = node[SequenceNode]
-    comptime guard sequence.count == 2 else:
+    var sequence = node[SequenceNode]
+    if not (sequence.count == 2):
         return False
-    comptime if nodes[sequence.items[0]].isa[EmptyNode]():
-        return _is_unicode_dotall_plus[nodes, sequence.items[1]]()
+    if nodes[sequence.items[0]].isa[EmptyNode]():
+        return _analyze_is_unicode_dotall_plus(nodes, sequence.items[1])
     return False
+
+
+def _is_unicode_dotall_plus[nodes: List[RegexNode], node_index: Int]() -> Bool:
+    return comptime (_analyze_is_unicode_dotall_plus(nodes, node_index))
 
 
 @inline(.always)
@@ -1262,21 +1634,23 @@ def _count_unicode_dot[
     return total
 
 
-def _is_multiline_whole_line_sequence[
+def _analyze_is_multiline_whole_line_sequence(
     nodes: List[RegexNode], sequence: SequenceNode, offset: Int
-]() -> Bool:
-    comptime start = nodes[sequence.items[offset]]
-    comptime repeat_node = nodes[sequence.items[offset + 1]]
-    comptime end = nodes[sequence.items[offset + 2]]
-    comptime guard (
-        start.isa[ZeroWidthNode]()
-        and repeat_node.isa[RepeatNode]()
-        and end.isa[ZeroWidthNode]()
-    ) else:
+) -> Bool:
+    var start = nodes[sequence.items[offset]]
+    var repeat_node = nodes[sequence.items[offset + 1]]
+    var end = nodes[sequence.items[offset + 2]]
+    if not (
+        (
+            start.isa[ZeroWidthNode]()
+            and repeat_node.isa[RepeatNode]()
+            and end.isa[ZeroWidthNode]()
+        )
+    ):
         return False
-    comptime repeat = repeat_node[RepeatNode]
-    comptime child = nodes[repeat.child]
-    comptime if child.isa[CharClassNode]():
+    var repeat = repeat_node[RepeatNode]
+    var child = nodes[repeat.child]
+    if child.isa[CharClassNode]():
         return Bool(
             start[ZeroWidthNode].kind == ASSERT_LINE_START
             and repeat.minimum == 0
@@ -1287,51 +1661,67 @@ def _is_multiline_whole_line_sequence[
     return False
 
 
-def _is_multiline_whole_line[nodes: List[RegexNode], node_index: Int]() -> Bool:
+def _is_multiline_whole_line_sequence[
+    nodes: List[RegexNode], sequence: SequenceNode, offset: Int
+]() -> Bool:
+    return comptime (
+        _analyze_is_multiline_whole_line_sequence(nodes, sequence, offset)
+    )
+
+
+def _analyze_is_multiline_whole_line(
+    nodes: List[RegexNode], node_index: Int
+) -> Bool:
     """Recognize `(?m)^.*$`, whose search result is always true."""
-    comptime node = nodes[node_index]
-    comptime guard node.isa[SequenceNode]() else:
+    var node = nodes[node_index]
+    if not (node.isa[SequenceNode]()):
         return False
-    comptime sequence = node[SequenceNode]
-    comptime if sequence.count == 3:
-        return _is_multiline_whole_line_sequence[nodes, sequence, 0]()
-    comptime guard sequence.count == 4 else:
+    var sequence = node[SequenceNode]
+    if sequence.count == 3:
+        return _analyze_is_multiline_whole_line_sequence(nodes, sequence, 0)
+    if not (sequence.count == 4):
         return False
-    comptime if nodes[sequence.items[0]].isa[EmptyNode]():
-        return _is_multiline_whole_line_sequence[nodes, sequence, 1]()
+    if nodes[sequence.items[0]].isa[EmptyNode]():
+        return _analyze_is_multiline_whole_line_sequence(nodes, sequence, 1)
     return False
 
 
-def _is_anchored_prefix_delimited_line_at[
+def _is_multiline_whole_line[nodes: List[RegexNode], node_index: Int]() -> Bool:
+    return comptime (_analyze_is_multiline_whole_line(nodes, node_index))
+
+
+def _analyze_is_anchored_prefix_delimited_line_at(
     nodes: List[RegexNode], node_index: Int, offset: Int
-]() -> Bool:
-    comptime sequence = nodes[node_index][SequenceNode]
-    comptime start = nodes[sequence.items[0]]
-    comptime prefix_node = nodes[sequence.items[1 + offset]]
-    comptime body_node = nodes[sequence.items[3 + offset]]
-    comptime end = nodes[sequence.items[5 + offset]]
-    comptime guard (
-        start.isa[ZeroWidthNode]()
-        and start[ZeroWidthNode].kind == ASSERT_INPUT_START
-        and prefix_node.isa[RepeatNode]()
-        and body_node.isa[RepeatNode]()
-        and end.isa[ZeroWidthNode]()
-        and end[ZeroWidthNode].kind == ASSERT_INPUT_END
-    ) else:
+) -> Bool:
+    var sequence = nodes[node_index][SequenceNode]
+    var start = nodes[sequence.items[0]]
+    var prefix_node = nodes[sequence.items[1 + offset]]
+    var body_node = nodes[sequence.items[3 + offset]]
+    var end = nodes[sequence.items[5 + offset]]
+    if not (
+        (
+            start.isa[ZeroWidthNode]()
+            and start[ZeroWidthNode].kind == ASSERT_INPUT_START
+            and prefix_node.isa[RepeatNode]()
+            and body_node.isa[RepeatNode]()
+            and end.isa[ZeroWidthNode]()
+            and end[ZeroWidthNode].kind == ASSERT_INPUT_END
+        )
+    ):
         return False
-    comptime prefix = prefix_node[RepeatNode]
-    comptime body = body_node[RepeatNode]
-    comptime body_child = nodes[body.child]
+    var prefix = prefix_node[RepeatNode]
+    var body = body_node[RepeatNode]
+    var body_child = nodes[body.child]
     return (
         prefix.minimum == 0
         and prefix.maximum < 0
         and prefix.greedy
-        and _is_one_byte_class_node[nodes, prefix.child]()
-        and _is_one_byte_class_node[nodes, sequence.items[2 + offset]]()
-        and _is_one_byte_class_node[nodes, sequence.items[4 + offset]]()
-        and _nodes_are_disjoint[
+        and _analyze_is_one_byte_class_node(nodes, prefix.child)
+        and _analyze_is_one_byte_class_node(nodes, sequence.items[2 + offset])
+        and _analyze_is_one_byte_class_node(nodes, sequence.items[4 + offset])
+        and _analyze_nodes_are_disjoint(
             nodes, prefix.child, sequence.items[2 + offset]
-        ]()
+        )
         and body.minimum == 0
         and body.maximum < 0
         and body.greedy
@@ -1343,184 +1733,244 @@ def _is_anchored_prefix_delimited_line_at[
     )
 
 
+def _is_anchored_prefix_delimited_line_at[
+    nodes: List[RegexNode], node_index: Int, offset: Int
+]() -> Bool:
+    return comptime (
+        _analyze_is_anchored_prefix_delimited_line_at(nodes, node_index, offset)
+    )
+
+
+def _analyze_anchored_prefix_delimited_line_offset(
+    nodes: List[RegexNode], node_index: Int
+) -> Int:
+    var node = nodes[node_index]
+    if not (node.isa[SequenceNode]()):
+        return -1
+    var sequence = node[SequenceNode]
+    if sequence.count == 6:
+        return 0 if _analyze_is_anchored_prefix_delimited_line_at(
+            nodes, node_index, 0
+        ) else -1
+    elif sequence.count == 7 and nodes[sequence.items[1]].isa[EmptyNode]():
+        return 1 if _analyze_is_anchored_prefix_delimited_line_at(
+            nodes, node_index, 1
+        ) else -1
+    return -1
+
+
 def _anchored_prefix_delimited_line_offset[
     nodes: List[RegexNode], node_index: Int
 ]() -> Int:
-    comptime node = nodes[node_index]
-    comptime guard node.isa[SequenceNode]() else:
-        return -1
-    comptime sequence = node[SequenceNode]
-    comptime if sequence.count == 6:
-        return 0 if _is_anchored_prefix_delimited_line_at[
-            nodes, node_index, 0
-        ]() else -1
-    elif (sequence.count == 7 and nodes[sequence.items[1]].isa[EmptyNode]()):
-        return 1 if _is_anchored_prefix_delimited_line_at[
-            nodes, node_index, 1
-        ]() else -1
-    return -1
+    return comptime (
+        _analyze_anchored_prefix_delimited_line_offset(nodes, node_index)
+    )
+
+
+def _analyze_is_anchored_prefix_delimited_line(
+    nodes: List[RegexNode], node_index: Int
+) -> Bool:
+    """Recognize `^ prefix* open dot* close $` for grep line scans."""
+    return (
+        _analyze_anchored_prefix_delimited_line_offset(nodes, node_index) >= 0
+    )
 
 
 def _is_anchored_prefix_delimited_line[
     nodes: List[RegexNode], node_index: Int
 ]() -> Bool:
-    """Recognize `^ prefix* open dot* close $` for grep line scans."""
-    return _anchored_prefix_delimited_line_offset[nodes, node_index]() >= 0
+    return comptime (
+        _analyze_is_anchored_prefix_delimited_line(nodes, node_index)
+    )
+
+
+def _analyze_is_adjacent_dot_stars_around_literal(
+    nodes: List[RegexNode], node_index: Int
+) -> Bool:
+    """Recognize `.*.*literal.*` for linear line-oriented execution."""
+    var node = nodes[node_index]
+    if not (node.isa[SequenceNode]()):
+        return False
+    var sequence = node[SequenceNode]
+    if not (sequence.count == 4):
+        return False
+    var literal = nodes[sequence.items[2]]
+    return (
+        _analyze_is_zero_or_more_dot(nodes, sequence.items[0])
+        and _analyze_is_zero_or_more_dot(nodes, sequence.items[1])
+        and literal.isa[LiteralNode]()
+        and literal[LiteralNode].value.byte_length() > 0
+        and _analyze_is_zero_or_more_dot(nodes, sequence.items[3])
+    )
 
 
 def _is_adjacent_dot_stars_around_literal[
     nodes: List[RegexNode], node_index: Int
 ]() -> Bool:
-    """Recognize `.*.*literal.*` for linear line-oriented execution."""
-    comptime node = nodes[node_index]
-    comptime guard node.isa[SequenceNode]() else:
+    return comptime (
+        _analyze_is_adjacent_dot_stars_around_literal(nodes, node_index)
+    )
+
+
+def _analyze_is_greedy_dot_complement_alternation(
+    nodes: List[RegexNode], node_index: Int
+) -> Bool:
+    """Recognize greedy `.*[^class]|[class]` byte alternations."""
+    var node = nodes[node_index]
+    if not (node.isa[OrNode]()):
         return False
-    comptime sequence = node[SequenceNode]
-    comptime guard sequence.count == 4 else:
+    var alternation = node[OrNode]
+    if not (alternation.count == 2):
         return False
-    comptime literal = nodes[sequence.items[2]]
-    return (
-        _is_zero_or_more_dot[nodes, sequence.items[0]]()
-        and _is_zero_or_more_dot[nodes, sequence.items[1]]()
-        and literal.isa[LiteralNode]()
-        and literal[LiteralNode].value.byte_length() > 0
-        and _is_zero_or_more_dot[nodes, sequence.items[3]]()
+    var first_node = nodes[alternation.options[0]]
+    var fallback_node = nodes[alternation.options[1]]
+    if not (
+        (
+            first_node.isa[SequenceNode]()
+            and fallback_node.isa[BracketClassNode]()
+        )
+    ):
+        return False
+    var first = first_node[SequenceNode]
+    var fallback = fallback_node[BracketClassNode]
+    if not (first.count == 2):
+        return False
+    var repeat_node = nodes[first.items[0]]
+    var terminal_node = nodes[first.items[1]]
+    if not (
+        (
+            repeat_node.isa[RepeatNode]()
+            and terminal_node.isa[BracketClassNode]()
+        )
+    ):
+        return False
+    var repeat = repeat_node[RepeatNode]
+    var terminal = terminal_node[BracketClassNode]
+    return Bool(
+        _analyze_is_zero_or_more_dot(nodes, first.items[0])
+        and repeat.greedy
+        and terminal.negated
+        and not fallback.negated
+        and _same_bracket_ranges(terminal, fallback)
+        and _runtime_bracket_accepts(terminal, ord("\n"))
     )
 
 
 def _is_greedy_dot_complement_alternation[
     nodes: List[RegexNode], node_index: Int
 ]() -> Bool:
-    """Recognize greedy `.*[^class]|[class]` byte alternations."""
-    comptime node = nodes[node_index]
-    comptime guard node.isa[OrNode]() else:
-        return False
-    comptime alternation = node[OrNode]
-    comptime guard alternation.count == 2 else:
-        return False
-    comptime first_node = nodes[alternation.options[0]]
-    comptime fallback_node = nodes[alternation.options[1]]
-    comptime guard (
-        first_node.isa[SequenceNode]() and fallback_node.isa[BracketClassNode]()
-    ) else:
-        return False
-    comptime first = first_node[SequenceNode]
-    comptime fallback = fallback_node[BracketClassNode]
-    comptime guard first.count == 2 else:
-        return False
-    comptime repeat_node = nodes[first.items[0]]
-    comptime terminal_node = nodes[first.items[1]]
-    comptime guard (
-        repeat_node.isa[RepeatNode]() and terminal_node.isa[BracketClassNode]()
-    ) else:
-        return False
-    comptime repeat = repeat_node[RepeatNode]
-    comptime terminal = terminal_node[BracketClassNode]
-    return Bool(
-        _is_zero_or_more_dot[nodes, first.items[0]]()
-        and repeat.greedy
-        and terminal.negated
-        and not fallback.negated
-        and _same_bracket_ranges(terminal, fallback)
-        and _bracket_accepts[terminal](ord("\n"))
+    return comptime (
+        _analyze_is_greedy_dot_complement_alternation(nodes, node_index)
     )
 
 
-def _prefixed_nested_dot_literal_index[
+def _analyze_prefixed_nested_dot_literal_index(
     nodes: List[RegexNode], node_index: Int
-]() -> Int:
+) -> Int:
     """Return `L` for `required nullable nullable (nullable .* (.*L.*))`."""
-    comptime node = nodes[node_index]
-    comptime guard node.isa[SequenceNode]() else:
+    var node = nodes[node_index]
+    if not (node.isa[SequenceNode]()):
         return -1
-    comptime root = node[SequenceNode]
-    comptime guard root.count == 4 else:
+    var root = node[SequenceNode]
+    if not (root.count == 4):
         return -1
-    comptime prefix_node = nodes[root.items[0]]
-    comptime nullable_one_node = nodes[root.items[1]]
-    comptime nullable_two_node = nodes[root.items[2]]
-    comptime tail_node = nodes[root.items[3]]
-    comptime guard (
-        prefix_node.isa[RepeatNode]()
-        and nullable_one_node.isa[RepeatNode]()
-        and nullable_two_node.isa[RepeatNode]()
-        and tail_node.isa[SequenceNode]()
-    ) else:
+    var prefix_node = nodes[root.items[0]]
+    var nullable_one_node = nodes[root.items[1]]
+    var nullable_two_node = nodes[root.items[2]]
+    var tail_node = nodes[root.items[3]]
+    if not (
+        (
+            prefix_node.isa[RepeatNode]()
+            and nullable_one_node.isa[RepeatNode]()
+            and nullable_two_node.isa[RepeatNode]()
+            and tail_node.isa[SequenceNode]()
+        )
+    ):
         return -1
-    comptime prefix = prefix_node[RepeatNode]
-    comptime nullable_one = nullable_one_node[RepeatNode]
-    comptime nullable_two = nullable_two_node[RepeatNode]
-    comptime tail = tail_node[SequenceNode]
-    comptime guard (
-        prefix.minimum > 0
-        and nullable_one.minimum == 0
-        and nullable_two.minimum == 0
-        and tail.count == 3
-    ) else:
+    var prefix = prefix_node[RepeatNode]
+    var nullable_one = nullable_one_node[RepeatNode]
+    var nullable_two = nullable_two_node[RepeatNode]
+    var tail = tail_node[SequenceNode]
+    if not (
+        (
+            prefix.minimum > 0
+            and nullable_one.minimum == 0
+            and nullable_two.minimum == 0
+            and tail.count == 3
+        )
+    ):
         return -1
-    comptime decoration_node = nodes[tail.items[0]]
-    comptime core_node = nodes[tail.items[2]]
-    comptime guard (
-        decoration_node.isa[RepeatNode]() and core_node.isa[SequenceNode]()
-    ) else:
+    var decoration_node = nodes[tail.items[0]]
+    var core_node = nodes[tail.items[2]]
+    if not (
+        (decoration_node.isa[RepeatNode]() and core_node.isa[SequenceNode]())
+    ):
         return -1
-    comptime decoration = decoration_node[RepeatNode]
-    comptime core = core_node[SequenceNode]
-    comptime guard decoration.minimum == 0 and core.count == 3 else:
+    var decoration = decoration_node[RepeatNode]
+    var core = core_node[SequenceNode]
+    if not (decoration.minimum == 0 and core.count == 3):
         return -1
-    comptime literal_node = nodes[core.items[1]]
-    comptime guard literal_node.isa[LiteralNode]() else:
+    var literal_node = nodes[core.items[1]]
+    if not (literal_node.isa[LiteralNode]()):
         return -1
-    comptime literal = literal_node[LiteralNode]
-    comptime if (
-        _is_zero_or_more_dot[nodes, tail.items[1]]()
-        and _is_zero_or_more_dot[nodes, core.items[0]]()
-        and _is_zero_or_more_dot[nodes, core.items[2]]()
+    var literal = literal_node[LiteralNode]
+    if (
+        _analyze_is_zero_or_more_dot(nodes, tail.items[1])
+        and _analyze_is_zero_or_more_dot(nodes, core.items[0])
+        and _analyze_is_zero_or_more_dot(nodes, core.items[2])
         and literal.value.byte_length() > 0
     ):
         return core.items[1]
     return -1
 
 
-def _is_repeated_lazy_dot_delimiter_suffix[
+def _prefixed_nested_dot_literal_index[
     nodes: List[RegexNode], node_index: Int
-]() -> Bool:
+]() -> Int:
+    return comptime (
+        _analyze_prefixed_nested_dot_literal_index(nodes, node_index)
+    )
+
+
+def _analyze_is_repeated_lazy_dot_delimiter_suffix(
+    nodes: List[RegexNode], node_index: Int
+) -> Bool:
     """Recognize `(.*?D){n}S` with one-byte literal `D` and `S`."""
-    comptime node = nodes[node_index]
-    comptime guard node.isa[SequenceNode]() else:
+    var node = nodes[node_index]
+    if not (node.isa[SequenceNode]()):
         return False
-    comptime root = node[SequenceNode]
-    comptime guard root.count == 2 else:
+    var root = node[SequenceNode]
+    if not (root.count == 2):
         return False
-    comptime repeated_node = nodes[root.items[0]]
-    comptime suffix_node = nodes[root.items[1]]
-    comptime guard (
-        repeated_node.isa[RepeatNode]() and suffix_node.isa[LiteralNode]()
-    ) else:
+    var repeated_node = nodes[root.items[0]]
+    var suffix_node = nodes[root.items[1]]
+    if not (
+        (repeated_node.isa[RepeatNode]() and suffix_node.isa[LiteralNode]())
+    ):
         return False
-    comptime repeated = repeated_node[RepeatNode]
-    comptime child_node = nodes[repeated.child]
-    comptime suffix = suffix_node[LiteralNode]
-    comptime guard (
-        repeated.minimum > 0
-        and repeated.minimum == repeated.maximum
-        and child_node.isa[SequenceNode]()
-        and suffix.value.byte_length() == 1
-    ) else:
+    var repeated = repeated_node[RepeatNode]
+    var child_node = nodes[repeated.child]
+    var suffix = suffix_node[LiteralNode]
+    if not (
+        (
+            repeated.minimum > 0
+            and repeated.minimum == repeated.maximum
+            and child_node.isa[SequenceNode]()
+            and suffix.value.byte_length() == 1
+        )
+    ):
         return False
-    comptime child = child_node[SequenceNode]
-    comptime guard child.count == 2 else:
+    var child = child_node[SequenceNode]
+    if not (child.count == 2):
         return False
-    comptime dot_node = nodes[child.items[0]]
-    comptime delimiter_node = nodes[child.items[1]]
-    comptime guard (
-        dot_node.isa[RepeatNode]() and delimiter_node.isa[LiteralNode]()
-    ) else:
+    var dot_node = nodes[child.items[0]]
+    var delimiter_node = nodes[child.items[1]]
+    if not ((dot_node.isa[RepeatNode]() and delimiter_node.isa[LiteralNode]())):
         return False
-    comptime dot = dot_node[RepeatNode]
-    comptime delimiter = delimiter_node[LiteralNode]
-    comptime dot_child = nodes[dot.child]
-    comptime if not dot_child.isa[CharClassNode]():
+    var dot = dot_node[RepeatNode]
+    var delimiter = delimiter_node[LiteralNode]
+    var dot_child = nodes[dot.child]
+    if not dot_child.isa[CharClassNode]():
         return False
     return Bool(
         dot.minimum == 0
@@ -1528,6 +1978,14 @@ def _is_repeated_lazy_dot_delimiter_suffix[
         and not dot.greedy
         and dot_child[CharClassNode].kind == CHAR_BYTE_DOT
         and delimiter.value.byte_length() == 1
+    )
+
+
+def _is_repeated_lazy_dot_delimiter_suffix[
+    nodes: List[RegexNode], node_index: Int
+]() -> Bool:
+    return comptime (
+        _analyze_is_repeated_lazy_dot_delimiter_suffix(nodes, node_index)
     )
 
 
@@ -1541,46 +1999,50 @@ struct _TwoDelimiterBracketRunsPlan(TrivialRegisterPassable):
     var second_byte: Int
 
 
-def _two_delimiter_bracket_runs_plan[
+def _analyze_two_delimiter_bracket_runs_plan(
     nodes: List[RegexNode], node_index: Int
-]() -> Optional[_TwoDelimiterBracketRunsPlan]:
+) -> Optional[_TwoDelimiterBracketRunsPlan]:
     """Extract the pieces of `A+D B+D+` when all runs are byte brackets."""
-    comptime node = nodes[node_index]
-    comptime guard node.isa[SequenceNode]() else:
+    var node = nodes[node_index]
+    if not (node.isa[SequenceNode]()):
         return None
-    comptime sequence = node[SequenceNode]
-    comptime guard sequence.count == 5 else:
+    var sequence = node[SequenceNode]
+    if not (sequence.count == 5):
         return None
-    comptime left_node = nodes[sequence.items[0]]
-    comptime first_delimiter_node = nodes[sequence.items[1]]
-    comptime middle_node = nodes[sequence.items[2]]
-    comptime second_delimiter_node = nodes[sequence.items[3]]
-    comptime right_node = nodes[sequence.items[4]]
-    comptime guard (
-        left_node.isa[RepeatNode]()
-        and first_delimiter_node.isa[LiteralNode]()
-        and middle_node.isa[RepeatNode]()
-        and second_delimiter_node.isa[LiteralNode]()
-        and right_node.isa[RepeatNode]()
-    ) else:
+    var left_node = nodes[sequence.items[0]]
+    var first_delimiter_node = nodes[sequence.items[1]]
+    var middle_node = nodes[sequence.items[2]]
+    var second_delimiter_node = nodes[sequence.items[3]]
+    var right_node = nodes[sequence.items[4]]
+    if not (
+        (
+            left_node.isa[RepeatNode]()
+            and first_delimiter_node.isa[LiteralNode]()
+            and middle_node.isa[RepeatNode]()
+            and second_delimiter_node.isa[LiteralNode]()
+            and right_node.isa[RepeatNode]()
+        )
+    ):
         return None
-    comptime left = left_node[RepeatNode]
-    comptime middle = middle_node[RepeatNode]
-    comptime right = right_node[RepeatNode]
-    comptime first_delimiter = first_delimiter_node[LiteralNode]
-    comptime second_delimiter = second_delimiter_node[LiteralNode]
-    comptime left_child = nodes[left.child]
-    comptime middle_child = nodes[middle.child]
-    comptime right_child = nodes[right.child]
-    comptime guard (
-        left_child.isa[BracketClassNode]()
-        and middle_child.isa[BracketClassNode]()
-        and right_child.isa[BracketClassNode]()
-    ) else:
+    var left = left_node[RepeatNode]
+    var middle = middle_node[RepeatNode]
+    var right = right_node[RepeatNode]
+    var first_delimiter = first_delimiter_node[LiteralNode]
+    var second_delimiter = second_delimiter_node[LiteralNode]
+    var left_child = nodes[left.child]
+    var middle_child = nodes[middle.child]
+    var right_child = nodes[right.child]
+    if not (
+        (
+            left_child.isa[BracketClassNode]()
+            and middle_child.isa[BracketClassNode]()
+            and right_child.isa[BracketClassNode]()
+        )
+    ):
         return None
-    comptime middle_bracket = middle_child[BracketClassNode]
-    comptime right_bracket = right_child[BracketClassNode]
-    comptime if (
+    var middle_bracket = middle_child[BracketClassNode]
+    var right_bracket = right_child[BracketClassNode]
+    if (
         left.minimum == 1
         and left.maximum == -1
         and left.greedy
@@ -1606,30 +2068,46 @@ def _two_delimiter_bracket_runs_plan[
     return None
 
 
+def _two_delimiter_bracket_runs_plan[
+    nodes: List[RegexNode], node_index: Int
+]() -> Optional[_TwoDelimiterBracketRunsPlan]:
+    return comptime (
+        _analyze_two_delimiter_bracket_runs_plan(nodes, node_index)
+    )
+
+
+def _analyze_is_leading_class_literal_search(
+    nodes: List[RegexNode], node_index: Int
+) -> Bool:
+    """Recognize `class* literal ($|.*)` for reverse-prefix matching."""
+    var node = nodes[node_index]
+    if not (node.isa[SequenceNode]()):
+        return False
+    var sequence = node[SequenceNode]
+    if not (sequence.count == 3):
+        return False
+    var prefix = nodes[sequence.items[0]]
+    var middle = nodes[sequence.items[1]]
+    if not (prefix.isa[RepeatNode]() and middle.isa[LiteralNode]()):
+        return False
+    var repeat = prefix[RepeatNode]
+    if middle[LiteralNode].value.byte_length() > 0:
+        return (
+            repeat.maximum == -1
+            and _analyze_is_one_byte_class_node(nodes, repeat.child)
+        ) and (
+            _analyze_is_end_assertion_node(nodes, sequence.items[2])
+            or _analyze_is_zero_or_more_dot(nodes, sequence.items[2])
+        )
+    return False
+
+
 def _is_leading_class_literal_search[
     nodes: List[RegexNode], node_index: Int
 ]() -> Bool:
-    """Recognize `class* literal ($|.*)` for reverse-prefix matching."""
-    comptime node = nodes[node_index]
-    comptime guard node.isa[SequenceNode]() else:
-        return False
-    comptime sequence = node[SequenceNode]
-    comptime guard sequence.count == 3 else:
-        return False
-    comptime prefix = nodes[sequence.items[0]]
-    comptime middle = nodes[sequence.items[1]]
-    comptime guard prefix.isa[RepeatNode]() and middle.isa[LiteralNode]() else:
-        return False
-    comptime repeat = prefix[RepeatNode]
-    comptime if middle[LiteralNode].value.byte_length() > 0:
-        return (
-            repeat.maximum == -1
-            and _is_one_byte_class_node[nodes, repeat.child]()
-        ) and (
-            _is_end_assertion_node[nodes, sequence.items[2]]()
-            or _is_zero_or_more_dot[nodes, sequence.items[2]]()
-        )
-    return False
+    return comptime (
+        _analyze_is_leading_class_literal_search(nodes, node_index)
+    )
 
 
 @inline(.always)
@@ -1643,6 +2121,18 @@ def _one_byte_atom_accepts[
         return _accepts_class[node[CharClassNode].kind](value)
     else:
         return _bracket_accepts[node[BracketClassNode]](value)
+
+
+def _analyze_one_byte_atom_accepts(
+    nodes: List[RegexNode], node_index: Int, value: Int
+) -> Bool:
+    var node = nodes[node_index]
+    if node.isa[LiteralNode]():
+        return value == Int(node[LiteralNode].value.as_bytes()[0])
+    elif node.isa[CharClassNode]():
+        return _analyze_accepts_class(node[CharClassNode].kind, value)
+    else:
+        return _runtime_bracket_accepts(node[BracketClassNode], value)
 
 
 @inline(.always)
@@ -1862,11 +2352,17 @@ def _offset_coverage(
             return 257
 
 
+def _analyze_fixed_offset_coverage(
+    nodes: List[RegexNode], node_index: Int, target: Int
+) -> Int:
+    """Return the accepted-byte count for one fixed expression offset."""
+    return _offset_coverage(nodes, node_index, target)
+
+
 def _fixed_offset_coverage[
     nodes: List[RegexNode], node_index: Int, target: Int
 ]() -> Int:
-    """Return the accepted-byte count for one fixed expression offset."""
-    return comptime (_offset_coverage(nodes, node_index, target))
+    return comptime (_analyze_fixed_offset_coverage(nodes, node_index, target))
 
 
 @fieldwise_init
@@ -1878,11 +2374,11 @@ struct _FixedPrefilterPlan(TrivialRegisterPassable):
     var fifth: Int
 
 
-def _fixed_node_contains_alternation[
+def _analyze_fixed_node_contains_alternation(
     nodes: List[RegexNode], node_index: Int
-]() -> Bool:
-    comptime node = nodes[node_index]
-    comptime match node:
+) -> Bool:
+    var node = nodes[node_index]
+    match node:
         case .Empty(_) | .Literal(_) | .CharClass(_) | .BracketClass(
             _
         ) | .ZeroWidth(_):
@@ -1890,16 +2386,26 @@ def _fixed_node_contains_alternation[
         case .Or(_):
             return True
         case .Repeat(repeat):
-            return _fixed_node_contains_alternation[nodes, repeat.child]()
+            return _analyze_fixed_node_contains_alternation(nodes, repeat.child)
         case .Sequence(sequence):
-            comptime for i in range(sequence.count):
-                comptime if _fixed_node_contains_alternation[
+            for i in range(sequence.count):
+                if _analyze_fixed_node_contains_alternation(
                     nodes, sequence.items[i]
-                ]():
+                ):
                     return True
             return False
         case .Capture(capture):
-            return _fixed_node_contains_alternation[nodes, capture.child]()
+            return _analyze_fixed_node_contains_alternation(
+                nodes, capture.child
+            )
+
+
+def _fixed_node_contains_alternation[
+    nodes: List[RegexNode], node_index: Int
+]() -> Bool:
+    return comptime (
+        _analyze_fixed_node_contains_alternation(nodes, node_index)
+    )
 
 
 def _choose_fixed_prefilter(
@@ -1956,8 +2462,22 @@ def _choose_fixed_prefilter(
     return _FixedPrefilterPlan(first, second, third, fourth, fifth)
 
 
+def _analyze_fixed_prefilter_plan(
+    nodes: List[RegexNode], node_index: Int, match_width: Int
+) -> _FixedPrefilterPlan:
+    """Choose the five narrowest byte predicates in a fixed expression."""
+    return _choose_fixed_prefilter(nodes, node_index, match_width)
+
+
 def _fixed_prefilter_plan[
     nodes: List[RegexNode], node_index: Int, match_width: Int
 ]() -> _FixedPrefilterPlan:
-    """Choose the five narrowest byte predicates in a fixed expression."""
-    return comptime (_choose_fixed_prefilter(nodes, node_index, match_width))
+    return comptime (
+        _analyze_fixed_prefilter_plan(nodes, node_index, match_width)
+    )
+
+
+def _analyze_accepts_class(kind: Int, value: Int) -> Bool:
+    if kind >= 10 or kind == CHAR_UNICODE_DOT or kind == CHAR_UNICODE_DOTALL:
+        return True
+    return _runtime_class_accepts(kind, value)

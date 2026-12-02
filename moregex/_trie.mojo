@@ -793,7 +793,7 @@ def _next_literal_run[
     return -1
 
 
-@no_inline
+@inline(.never)
 def _trie_find[
     run_minimum: Int = 0,
     run_low: Int = 0,

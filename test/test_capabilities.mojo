@@ -1,4 +1,6 @@
-from std.testing import TestSuite, assert_equal, assert_false, assert_true
+comptime TEST_FUNCTIONS = __functions_in_module()
+
+from std.testing import assert_equal, assert_false, assert_true
 from moregex._runtime import matches_runtime
 
 from moregex import (
@@ -585,7 +587,3 @@ def test_counting_execution_plans() raises:
 
     var runtime = Regex("[a-z]{2}")
     assert_true(matches_runtime(runtime, "az"))
-
-
-def run_tests[_discovery: Bool = True]() raises:
-    TestSuite.discover_tests[__functions_in_module()]().run()
