@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
-"""Build independent selected suites concurrently, cache them, then run tests.
+"""Run stdext test suites with moregex's memory budgets and negative checks.
 
-Dependency discovery and selected-runner generation follow bajo's test runner.
+Reuse the installed stdext launcher's discovery, builds, cache and reporting.
+Keep bounded compilation groups here because the flat Mojo suite is too large
+for one compiler process.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import fcntl
-from functools import lru_cache
-import hashlib
-import io
-import json
 import os
 from pathlib import Path
 import re
@@ -19,7 +17,10 @@ import subprocess
 import sys
 import tempfile
 import time
-import tokenize
+
+# stdext installs its Python launcher alongside its Mojo sources in Pixi.
+sys.path.insert(0, str(Path(sys.prefix) / "lib/mojo"))
+from stdext import _test_cli as test_cli
 
 ROOT = Path(__file__).resolve().parents[1]
 GROUPS = {
@@ -48,188 +49,36 @@ def positive_environment(name, default):
     return int(value)
 
 
-def local_module_sources(parts):
-    """Resolve a module or its containing module for an imported declaration."""
-    for end in range(len(parts), 0, -1):
-        found = set()
-        base = ROOT.joinpath(*parts[:end])
-        package = base / "__init__.mojo"
-        if package.is_file():
-            found.add(package)
-        for suffix in (".mojo", ".mojopkg", ".mojoc"):
-            module = base.with_suffix(suffix)
-            if module.is_file():
-                found.add(module)
-        if found:
-            return found
-    return set()
-
-
-def import_items(tokens):
-    item = []
-    for word in [*tokens, ","]:
-        if word == ",":
-            if item:
-                yield "".join(item[:item.index("as")] if "as" in item else item)
-            item = []
-        elif word not in ("(", ")"):
-            item.append(word)
-
-
-@lru_cache(maxsize=None)
-def module_tokens(path, modified_ns, size):
-    data = path.read_bytes()
-    if path.suffix != ".mojo":
-        return data, ()
-    return data, tuple(tokenize.generate_tokens(io.StringIO(data.decode()).readline))
-
-
-@lru_cache(maxsize=None)
-def module_contents(path, modified_ns, size):
-    data, tokens = module_tokens(path, modified_ns, size)
-    if path.suffix != ".mojo":
-        return data, []
-    # Python's lexer understands the import syntax shared by Mojo, including
-    # aliases, multiline imports, comments and strings containing import text.
-    ignored = {tokenize.COMMENT, tokenize.STRING, tokenize.NL,
-               tokenize.INDENT, tokenize.DEDENT, tokenize.ENDMARKER}
-    words = [(token.type, token.string) for token in tokens
-             if token.type not in ignored]
-    imports = []
-    index = 0
-    while index < len(words):
-        kind, word = words[index]
-        if kind != tokenize.NAME or word not in ("from", "import"):
-            index += 1
-            continue
-        end = index + 1
-        while end < len(words) and words[end][0] != tokenize.NEWLINE and words[end][1] != ";":
-            end += 1
-        statement = [value for _, value in words[index + 1:end]]
-        if word == "from" and "import" in statement:
-            split = statement.index("import")
-            module = "".join(statement[:split])
-            imports.append(module)
-            imports.extend(module + ("" if module.endswith(".") else ".") + item
-                           for item in import_items(statement[split + 1:]) if item != "*")
-        elif word == "import":
-            imports.extend(import_items(statement))
-        index = end + 1
-    return data, imports
-
-
-def source_dependencies(files):
-    pending = list(files) + list(local_module_sources(("test", "runner")))
-    seen = {}
-    while pending:
-        path = pending.pop()
-        if path in seen:
-            continue
-        info = path.stat()
-        try:
-            data, imports = module_contents(path, info.st_mtime_ns, info.st_size)
-        except (tokenize.TokenError, IndentationError, UnicodeError):
-            # Be conservative for any syntax the lexer cannot handle. A cache
-            # hit must never hide a changed source dependency.
-            return {p: p.read_bytes() for folder in ("moregex", "test")
-                    for p in (ROOT / folder).rglob("*")
-                    if p.is_file() and p.suffix in (".mojo", ".mojopkg", ".mojoc")}
-        seen[path] = data
-        package = path.parent.relative_to(ROOT).parts
-        for module in imports:
-            level = len(module) - len(module.lstrip("."))
-            parts = tuple(filter(None, module[level:].split(".")))
-            if level:
-                parts = package[:len(package) - level + 1] + parts
-            pending.extend(p for p in local_module_sources(parts) if p not in seen)
-    return seen
-
-
 def selected_tests(paths):
+    # Negative fixtures intentionally lack the test_ prefix: they must fail
+    # compilation and cannot be discovered as ordinary runtime tests.
     files = set()
-    for name in paths or [ROOT / "test"]:
+    for name in paths or ["test"]:
         path = Path(name)
-        if not path.is_absolute() and not path.exists() and (ROOT / "test" / path).exists():
-            path = ROOT / "test" / path
+        if not path.is_absolute():
+            path = ROOT / path
+            if not path.exists():
+                path = ROOT / "test" / name
         path = path.resolve()
         if not path.exists():
             raise ValueError(f"Test path does not exist: {name}")
-        for file in [path] if path.is_file() else path.rglob("*.mojo"):
-            if file.suffix != ".mojo" or not (file.name.startswith("test_") or file.parent == ROOT / "test/compile_fail"):
-                continue
-            if not file.is_relative_to(ROOT / "test"):
-                raise ValueError(f"Test must be inside {ROOT / 'test'}: {file}")
-            files.add(file)
+        candidates = [path] if path.is_file() else path.rglob("*.mojo")
+        negatives = {file.resolve() for file in candidates
+                     if file.suffix == ".mojo" and file.parent == ROOT / "test/compile_fail"}
+        files.update(negatives)
+        try:
+            discovered = test_cli.discover(ROOT, [str(path)])
+        except ValueError as error:
+            if not negatives or not str(error).startswith("No test_*.mojo or test_*.py files found"):
+                raise
+        else:
+            # Python runner regressions are run separately with unittest.
+            files.update(file for file in discovered if file.suffix == ".mojo")
     if not files:
-        raise ValueError("No test files found")
+        raise ValueError("No Mojo test files found")
+    if any(not file.is_relative_to(ROOT / "test") for file in files):
+        raise ValueError(f"Tests must be inside {ROOT / 'test'}")
     return sorted(files)
-
-
-def selected_runner(files):
-    registered = re.sub(r"\s+", "", (ROOT / "test/run_tests.mojo").read_text())
-    lines = ["from test.runner import TestRunner", ""]
-    calls = []
-    for index, file in enumerate(files):
-        relative = file.relative_to(ROOT).as_posix()
-        alias = file.stem
-        module = relative[:-5].replace("/", ".")
-        call = f'tests.run_functions[{alias}.TEST_FUNCTIONS]("{relative}")'
-        if (f"import{module}as{alias}" not in registered
-                or f'module_selected["{alias}"]()' not in registered
-                or call not in registered.replace(",)", ")")):
-            raise ValueError(f"Test missing from test/run_tests.mojo: {relative}")
-        lines.append(f"import {module} as selected_{index}")
-        calls.append(f'    tests.run_functions[selected_{index}.TEST_FUNCTIONS]("{relative}")')
-    lines += ["", "def main() raises:", "    var tests = TestRunner()", *calls, "    tests^.finish()"]
-    return "\n".join(lines) + "\n"
-
-
-def compiler_identity(compiler, flags):
-    digest = hashlib.sha256()
-    for value in [str(Path(compiler).resolve()), str(Path(compiler).stat().st_mtime_ns), *flags,
-                  subprocess.check_output([compiler, "--version"], text=True),
-                  subprocess.check_output([compiler, "build", *flags, "--print-effective-target"], text=True)]:
-        digest.update(value.encode() + b"\0")
-    for name in ["pixi.toml", "pixi.lock", "scripts/run_tests.sh", "scripts/run_tests.py", "scripts/run_bounded.py"]:
-        digest.update(name.encode() + b"\0" + (ROOT / name).read_bytes())
-    return digest.digest()
-
-
-def suite_key(identity, source, files):
-    digest = hashlib.sha256(identity + source.encode())
-    for path, contents in sorted(source_dependencies(files).items()):
-        digest.update(path.relative_to(ROOT).as_posix().encode() + b"\0")
-        digest.update(hashlib.sha256(contents).digest())
-    return digest.hexdigest()
-
-
-def build_suite(compiler, flags, identity, cache, label, files, cold):
-    source = selected_runner(files)
-    key = suite_key(identity, source, files)
-    directory = cache / label
-    directory.mkdir(exist_ok=True)
-    executable = directory / key
-    if not cold and os.access(executable, os.X_OK):
-        return label, executable, f"Using cached executable for {label} ({len(files)} modules).\n", True
-    start = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="build.", dir=directory) as temporary:
-        temporary = Path(temporary)
-        main = temporary / "selected.mojo"
-        main.write_text(source)
-        output = temporary / "tests"
-        environment = os.environ.copy()
-        if cold:
-            environment["MODULAR_CACHE_DIR"] = str(temporary / "compiler-cache")
-        selection = ["-D", "MOREGEX_TEST_FILTERED=1"]
-        for file in files:
-            selection += ["-D", f"MOREGEX_TEST_{file.stem}=1"]
-        result = subprocess.run([compiler, "build", *flags, *selection, str(main), "-o", str(output)],
-                                cwd=ROOT, env=environment, capture_output=True, text=True)
-        log = f"Built {label} ({len(files)} modules) in {time.monotonic() - start:.2f}s.\n" + result.stdout + result.stderr
-        if result.returncode:
-            return label, executable, log, False
-        output.replace(executable)
-    return label, executable, log, True
 
 
 def check_compile_failure(compiler, flags, file, cache):
@@ -263,17 +112,14 @@ def run_tests(args):
     for file in runtime:
         group = next((name for name, members in GROUPS.items() if file.stem.removeprefix("test_") in members), "other")
         grouped.setdefault(group, []).append(file)
-    # Validate the complete selection before starting any compiler.
-    for group_files in grouped.values():
-        selected_runner(group_files)
     budget = positive_environment("MOREGEX_TEST_RSS_MB", min(8192, max(256, available_memory() // (4 * 1024 * 1024))))
     default_jobs = max(1, min(4, (os.cpu_count() or 2) // threads, budget // 2048))
     jobs = args.jobs if args.jobs is not None else positive_environment("MOREGEX_TEST_JOBS", default_jobs)
     if jobs < 1:
         raise ValueError("--jobs must be positive")
     jobs = max(1, min(jobs, len(grouped) or 1))
-    identity = compiler_identity(compiler, flags)
-    cache = Path(os.environ.get("MOREGEX_TEST_CACHE_DIR", ROOT / "build/tests"))
+    identity = test_cli.compiler_fingerprint(compiler, flags, ROOT)
+    cache = ROOT / "__mojocache__/tests"
     cache.mkdir(parents=True, exist_ok=True)
     with (cache / "lock").open("w") as lock:
         try:
@@ -288,11 +134,16 @@ def run_tests(args):
         failed = False
         with ThreadPoolExecutor(max_workers=jobs) as pool:
             suites = sorted(grouped.items(), key=lambda item: -sum(file.stat().st_size for file in item[1]))
-            futures = [pool.submit(build_suite, compiler, flags, identity, cache, label, group_files, args.cold)
+            futures = [pool.submit(test_cli.build_suite, compiler, flags, identity, ROOT,
+                                   [ROOT, Path(test_cli.__file__).resolve().parent.parent],
+                                   label, group_files, args.cold)
                        for label, group_files in suites]
             for future in as_completed(futures):
                 label, executable, log, success = future.result()
-                print(log, end="", flush=True)
+                if args.verbose or not success:
+                    print(log, end="", flush=True)
+                else:
+                    print(log.splitlines()[0], flush=True)
                 if success:
                     built.append((label, executable))
                 else:
@@ -304,7 +155,7 @@ def run_tests(args):
         if not args.build_only:
             for label, executable in sorted(built):
                 print(f"Running suite: {label}", flush=True)
-                status = subprocess.run([str(executable)], cwd=ROOT).returncode
+                status = test_cli.run_mojo_tests(executable, ROOT, verbose=args.verbose)
                 if status in (-2, -15, 130, 143):
                     return 128 - status if status < 0 else status
                 failed |= status != 0
@@ -316,6 +167,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-only", action="store_true")
     parser.add_argument("--cold", action="store_true")
+    parser.add_argument("--verbose", action="store_true",
+                        help="show individual passing tests and full compiler output")
     parser.add_argument("--jobs", type=int)
     parser.add_argument("paths", nargs="*")
     args = parser.parse_args()

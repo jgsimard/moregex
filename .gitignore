@@ -3,6 +3,7 @@
 !.pixi/config.toml
 build/
 __pycache__/
+# __mojocache__/
 *.pyc
 .vscode/*
 *.txt

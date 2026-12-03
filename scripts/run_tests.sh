@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Bajo-style suite builds, supervised by one process-tree RAM budget.
+# stdext suite builds, supervised by one process-tree RAM budget.
 set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-if ! command -v mojo >/dev/null 2>&1; then
+if ! command -v stdext-test >/dev/null 2>&1; then
   exec pixi run -e dev bash "$repo_root/scripts/run_tests.sh" "$@"
 fi
 memory_mb="${MOREGEX_TEST_RSS_MB:-$(python - <<'PYMEM'

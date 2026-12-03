@@ -134,27 +134,34 @@ def main() raises:
 
 ## Development
 
-The Pixi lockfile pins Mojo and Python 3.15. Run `pixi install -e dev` to create
+The Pixi lockfile pins Mojo, Python 3.14, and the development dependency
+[`stdext`](https://github.com/jgsimard/stdext). Run `pixi install -e dev` to create
 the development environment. Run Python commands through Pixi so scripts,
 tests, and benchmark runners use the same interpreter.
 
 ```bash
 pixi run test                            # runtime suite and expected compile failures
 pixi run test test/test_find.mojo         # select a module or directory
+pixi run test --verbose                  # include individual passing tests
+pixi run -e dev python -m unittest discover -s test -p 'test_*.py'
 pixi run -e dev fmt                       # format source and tests
 pixi run -e dev mojo run -I . benchmarks/bench_fallback.mojo
 ```
 
-The test task shares one runtime build across the selected modules and uses up to
-four compiler threads by default. Successful executables are cached in `build/tests`;
-unchanged reruns execute the tests without rebuilding. Changes to source contents,
-the compiler, the lockfile or compiler flags invalidate the cache. Expected compile
-failures are checked on every run. Remove `build/tests` to force a clean rebuild.
-Set `MOREGEX_TEST_THREADS=2` (or another positive integer) to allow more compiler
-threads. Only one test task can use the cache at a time.
+The test task uses stdext's discovery, `TestRunner`, build cache, and reporting.
+The project wrapper splits selected modules into compilation groups and builds up
+to four groups concurrently, with two compiler threads per group by default.
+Successful executables are cached in `__mojocache__/tests`; unchanged reruns execute
+the tests without rebuilding. Changes to imported source contents (including
+stdext), the compiler, the lockfile or compiler flags invalidate the cache.
+Expected compile failures are checked on every run. Use `pixi run test --cold`
+to bypass both executable and compiler caches. Set `MOREGEX_TEST_THREADS` and
+`MOREGEX_TEST_JOBS` (or `--jobs`) to positive integers to change compilation
+parallelism. Only one test task can use the cache at a time.
 
 A watchdog stops the compiler or tests if their combined process-tree resident
-memory exceeds 4 GiB; set `MOREGEX_TEST_RSS_MB` to change this budget in MiB.
+memory exceeds a quarter of available RAM, capped at 8 GiB; set
+`MOREGEX_TEST_RSS_MB` to change this budget in MiB.
 Memory is sampled every 50 ms, so this is a watchdog rather than an exact OS cap.
 Each process also has an 8 GiB virtual address-space limit, configurable through
 `MOREGEX_TEST_MEMORY_MB`. An existing lower shell limit is preserved.
@@ -172,8 +179,11 @@ The suite includes all 52 original cases in rebar's 14 curated groups, using the
 original patterns and datasets. Moregex runs all 38 matching cases. Rust also runs the original regex-compilation
 benchmarks. Results, failures, and machine metadata are saved in `build/rebar/`.
 
-Register new runtime modules in `test/run_tests.mojo` with a parameterized
-`run_tests` entry point. Negative compilation tests live in `test/compile_fail/`.
+New `test/test_*.mojo` modules are discovered automatically. Export
+`comptime TEST_FUNCTIONS = __functions_in_module()` and define `test_*` functions
+in each module. Negative compilation tests live in `test/compile_fail/` and must
+produce an `invalid regex` diagnostic. Python runner regressions use the unittest
+command above.
 
 Unicode folding data and its license are vendored. Builds need no network or
 Python for folding. Regenerate or verify the generated Mojo table offline:

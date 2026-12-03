@@ -31,7 +31,7 @@ class RunnerTests(unittest.TestCase):
         for name in ("pixi.lock", "pixi.toml"):
             shutil.copyfile(ROOT / name, self.root / name)
         self.log = temporary / "calls.jsonl"
-        self.cache = temporary / "cache"
+        self.cache = self.root / "__mojocache__/tests"
         mojo = temporary / "mojo"
         mojo.write_text(
             "#!/usr/bin/env python3\n"
@@ -44,6 +44,8 @@ class RunnerTests(unittest.TestCase):
             "    sys.exit(0)\n"
             "with open(os.environ['RUNNER_TEST_LOG'], 'a') as log:\n"
             "    log.write(json.dumps({'args': sys.argv[1:], "
+            "'source': next((pathlib.Path(arg).read_text() for arg in sys.argv "
+            "if arg.endswith('/selected.mojo')), ''), "
             "'memory': resource.getrlimit(resource.RLIMIT_AS)[0]}) + '\\n')\n"
             "if any('/compile_fail/' in arg for arg in sys.argv):\n"
             "    print(os.environ.get('RUNNER_TEST_DIAGNOSTIC', 'invalid regex'))\n"
@@ -52,7 +54,7 @@ class RunnerTests(unittest.TestCase):
             "    sys.exit(1)\n"
             "binary = pathlib.Path(sys.argv[sys.argv.index('-o') + 1])\n"
             "binary.write_text('#!' + sys.executable + '\\n' "
-            "+ \"import os, sys\\nprint('runtime executed')\\nsys.exit(int(os.environ.get('RUNNER_TEST_FAIL', '0')))\\n\")\n"
+            "+ \"import os, sys\\nprint(os.environ.get('RUNNER_TEST_OUTPUT', 'runtime executed'))\\nsys.exit(int(os.environ.get('RUNNER_TEST_FAIL', '0')))\\n\")\n"
             "binary.chmod(0o755)\n"
         )
         mojo.chmod(0o755)
@@ -62,7 +64,6 @@ class RunnerTests(unittest.TestCase):
         self.environment.update(
             PATH=str(temporary) + os.pathsep + self.environment["PATH"],
             RUNNER_TEST_LOG=str(self.log),
-            MOREGEX_TEST_CACHE_DIR=str(self.cache),
             MOREGEX_TEST_JOBS="1",
         )
 
@@ -83,7 +84,13 @@ class RunnerTests(unittest.TestCase):
             preexec_fn=before_exec,
         )
         calls = []
+        self.sources = []
         if self.log.exists():
+            self.sources = [
+                json.loads(line)["source"]
+                for line in self.log.read_text().splitlines()
+                if json.loads(line)["source"]
+            ]
             calls = [
                 json.loads(line)["args"]
                 for line in self.log.read_text().splitlines()
@@ -97,18 +104,16 @@ class RunnerTests(unittest.TestCase):
         expected = {path.stem for path in (ROOT / "test").glob("test_*.mojo")}
         self.assertEqual(len(runtime), 7)
         selected = []
-        for call in runtime:
+        for call, source in zip(runtime, self.sources):
             self.assertEqual(call[call.index("-j") + 1], "2")
             modules = [
-                arg for arg in call if arg.startswith("MOREGEX_TEST_test_")
+                line.split()[1].removeprefix("test.")
+                for line in source.splitlines() if line.startswith("import test.")
             ]
             self.assertGreater(len(modules), 0)
             self.assertLessEqual(len(modules), 5)
-            self.assertIn("MOREGEX_TEST_FILTERED=1", call)
-            selected.extend(
-                module.removeprefix("MOREGEX_TEST_").removesuffix("=1")
-                for module in modules
-            )
+            self.assertIn("from stdext.testing import TestRunner", source)
+            selected.extend(modules)
         self.assertEqual(len(selected), len(expected))
         self.assertEqual(set(selected), expected)
         negative = [call for call in calls if not self.is_runtime_build(call)]
@@ -127,8 +132,21 @@ class RunnerTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(calls), 1)
-        self.assertIn("MOREGEX_TEST_test_find=1", calls[0])
+        self.assertIn("import test.test_find as ", self.sources[0])
         self.assertEqual(calls[0][calls[0].index("-j") + 1], "2")
+
+    def test_new_module_is_discovered_without_registration(self):
+        source = self.root / "test/test_new.mojo"
+        source.write_text(
+            "comptime TEST_FUNCTIONS = __functions_in_module()\n"
+            "def test_new() raises:\n    pass\n"
+        )
+        result, calls = self.run_runner("test/test_new.mojo")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("from stdext.testing import TestRunner", self.sources[0])
+        self.assertIn("import test.test_new as ", self.sources[0])
+        self.assertNotIn("import test.test_find as ", self.sources[0])
 
     def test_runtime_failure_does_not_skip_negative_checks(self):
         result, calls = self.run_runner(
@@ -140,9 +158,9 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         runtime = [call for call in calls if self.is_runtime_build(call)]
         self.assertEqual(len(runtime), 2)
-        selected = {arg for call in runtime for arg in call}
-        self.assertIn("MOREGEX_TEST_test_find=1", selected)
-        self.assertIn("MOREGEX_TEST_test_literals=1", selected)
+        selected = "\n".join(self.sources)
+        self.assertIn("import test.test_find as ", selected)
+        self.assertIn("import test.test_literals as ", selected)
         self.assertEqual(len([call for call in calls if not self.is_runtime_build(call)]), 2)
 
     def test_runtime_interruption_preserves_status(self):
@@ -214,7 +232,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertEqual(calls, [])
         self.assertIn("runtime executed", second.stdout)
-        self.assertIn("cached executable", second.stdout)
+        self.assertIn("Reusing matching", second.stdout)
         self.assertEqual(list(self.cache.rglob("build.*")), [])
 
     def test_source_contents_invalidate_cache(self):
@@ -247,7 +265,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
     def test_concurrent_run_does_not_launch_compiler(self):
-        self.cache.mkdir()
+        self.cache.mkdir(parents=True)
         with (self.cache / "lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             result, calls = self.run_runner("test/test_find.mojo")
@@ -259,6 +277,52 @@ class RunnerTests(unittest.TestCase):
         result, calls = self.run_runner(MOREGEX_TEST_RSS_MB="unlimited")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(calls, [])
+
+    def test_default_output_hides_passing_details(self):
+        output = (
+            "Running: test/test_find.mojo\n"
+            "Running 1 tests for test/test_find.mojo\n"
+            "    pass [ 0.001 ] test_example\n"
+            "test diagnostic output\n"
+            "--------\n"
+            "Summary [ 0.001 ] 1 tests run: 1 passed , 0 failed , 0 skipped\n"
+            "Ran 1 test modules; 0 failed."
+        )
+        result, _ = self.run_runner("test/test_find.mojo", RUNNER_TEST_OUTPUT=output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Running: test/test_find.mojo", result.stdout)
+        self.assertIn("test diagnostic output", result.stdout)
+        self.assertIn("Ran 1 test modules; 0 failed.", result.stdout)
+        self.assertNotIn("pass [", result.stdout)
+        self.assertNotIn("Summary [", result.stdout)
+
+    def test_verbose_output_keeps_passing_details(self):
+        output = (
+            "Running: test/test_find.mojo\n"
+            "    pass [ 0.001 ] test_example\n"
+            "Summary [ 0.001 ] 1 tests run: 1 passed , 0 failed , 0 skipped"
+        )
+        result, _ = self.run_runner("--verbose", "test/test_find.mojo", RUNNER_TEST_OUTPUT=output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(output, result.stdout)
+
+    def test_default_output_preserves_failed_and_incomplete_logs(self):
+        for summary in (
+            "Summary [ 0.001 ] 2 tests run: 1 passed , 1 failed , 0 skipped",
+            "",
+        ):
+            with self.subTest(summary=summary):
+                output = (
+                    "Running: test/test_find.mojo\n"
+                    "    pass [ 0.001 ] test_example\n"
+                    "FAIL: expected 1, got 2\n" + summary
+                )
+                result, _ = self.run_runner(
+                    "test/test_find.mojo", RUNNER_TEST_OUTPUT=output,
+                    RUNNER_TEST_FAIL="1",
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(output, result.stdout)
 
 
 if __name__ == "__main__":
