@@ -83,7 +83,7 @@ struct CaptureNode(TrivialRegisterPassable):
     var index: Int
 
 
-__union RegexNode(ImplicitlyCopyable):
+union RegexNode(ImplicitlyCopyable):
     """A regex AST node with named cases for exhaustive pattern matching."""
 
     case Empty(EmptyNode)
@@ -112,7 +112,14 @@ __union RegexNode(ImplicitlyCopyable):
         return self._get_enum_discriminant() == case_index
 
     @inline(.always)
-    def __getitem_param__[T: AnyType](ref self) -> ref[self] T:
+    def __getitem_param__[
+        T: AnyType
+    ](
+        ref self,
+    ) -> ref[
+        self._unsafe_get_enum_payload[Self._case_index[T]()]()
+    ] T:
+        """Borrow the payload using the union's interior origin."""
         comptime case_index = Self._case_index[T]()
         comptime assert case_index >= 0, "unsupported regex node payload"
         debug_assert(self.isa[T](), "wrong regex node case")
